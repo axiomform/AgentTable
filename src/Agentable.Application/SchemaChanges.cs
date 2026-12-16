@@ -137,6 +137,10 @@ public sealed partial class Workspace
         var files = DescribeFiles(inputs.Paths, restore.Changes);
         inputs.Overlay(restore.Changes);
         var workspace = inputs.Open(inputs.Xml);
+        // A later declaration can reuse a generated name that the original
+        // change released. Check the restored package in every current target.
+        foreach (var projection in workspace.exports.Values.Select(t => t.Projection).DefaultIfEmpty(new ExportProjection(null)))
+            ExportContract.CheckSymbols(workspace.Tables.Select(t => projection.Project(t.Schema)).OfType<ExportSchema>());
         var relations = workspace.ValidationScope(null);
         foreach (var source in workspace.Tables)
         {

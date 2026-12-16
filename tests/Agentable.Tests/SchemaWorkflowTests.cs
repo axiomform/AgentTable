@@ -179,6 +179,30 @@ public sealed class SchemaWorkflowTests : SchemaCliWorkspace
     }
 
     [Fact]
+    public void RestoreChecksNewExportDependenciesForEachTarget()
+    {
+        File.WriteAllText(Path.Combine(Root, "Grade.enum.xml"),
+            """<enum name="Grade"><value no="0" name="CLASS_NONE"/></enum>""");
+        Invoke(0, "schema", "create", "Item", "--field", "id:int", "--field", "grade:Grade");
+        var renamed = Change("type", "rename", "Grade", "Rank");
+        var id = renamed.GetProperty("backup").GetProperty("id").GetString()!;
+        Change("type", "add", "GradeClass", "--kind", "enum", "--value", "NONE=0");
+        Invoke(0, "schema", "create", "Shop", "--field", "id:int", "--field", "grade:GradeClass");
+        Assert.Contains("GRADE_CLASS_NONE", Rejected("PROTO_NAME", "restore", id).GetProperty("message").GetString());
+
+        File.WriteAllText(Path.Combine(Root, "agentable.yaml"), """
+            targets:
+              client: {protoOut: client, jsonOut: client}
+              server: {protoOut: server, jsonOut: server}
+            """);
+        Change("field", "update", "Shop", "grade", "--target", "server");
+        Rejected("PROTO_NAME", "restore", id);
+        Change("field", "drop", "Shop", "grade");
+        Change("restore", id);
+        Assert.Equal("Grade", new Workspace(Root).Find("Item").Schema.GetField("grade").TypeName);
+    }
+
+    [Fact]
     public void InvalidGlobalKeysBlockTheWholeBatchIncludingIndependentChanges()
     {
         Seed();
