@@ -35,9 +35,10 @@ var stage = stages[42];
 if (stage.HasNextId || !stage.HasRepeatable || stage.Repeatable)
     throw new InvalidDataException("Expected a missing next ID and an explicit false flag.");
 ItemStack cost = stage.Cost;
-if (!cost.Equals(monster.Reward) || !cost.HasCount || cost.Count != 1 || !cost.HasRarity ||
+if (!cost.Equals(monster.Reward) || !cost.HasQuantity || cost.Quantity != 1L || !cost.HasRarity ||
+    !cost.HasBonus || cost.Bonus != 9 || stage.Drops.Any(s => s.Bonus != 9) || (int)Rarity.Epic != 4 ||
     cost.Rarity != Rarity.Unspecified || !stage.EnemyIds.SequenceEqual([101, 102]) || stage.Rewards.Count != 2 ||
-    stage.Rewards[0].Count != 7 || stage.Rewards[0].Rarity != Rarity.Rare || !stage.Rewards[1].Equals(cost) ||
+    stage.Rewards[0].Quantity != 7L || stage.Rewards[0].Rarity != Rarity.Rare || !stage.Rewards[1].Equals(cost) ||
     !stage.Info.HasKind || stage.Info.Kind != StageRow.Types.StageKind.Normal ||
     stage.Info.BonusIds.Single() != ulong.MaxValue || !stage.Tiers.SequenceEqual([Rarity.Common, Rarity.Rare]) ||
     !stage.Drops.SequenceEqual(stage.Rewards) || !stage.Tags.SequenceEqual(["first", "last"]))
@@ -45,6 +46,10 @@ if (!cost.Equals(monster.Reward) || !cost.HasCount || cost.Count != 1 || !cost.H
 
 var icon = StageRow.Descriptor.FindFieldByNumber(9);
 var weight = ItemStack.Descriptor.FindFieldByNumber(5);
+var quantity = ItemStack.Descriptor.FindFieldByNumber(2);
+if (quantity.Name != "quantity" || quantity.FieldType != Google.Protobuf.Reflection.FieldType.Int64 ||
+    ItemStack.Descriptor.FindFieldByNumber(6).Name != "bonus")
+    throw new InvalidDataException("Expected the migrated shared fields and stable protocol numbers.");
 if (StageRow.Descriptor.FullName != "game.config.StageRow" ||
     (args[1] == "client"
         ? weight != null || !Equals(icon?.Accessor.GetValue(stage), "stage_icon")

@@ -60,6 +60,32 @@ try {
         throw 'Clearing an optional value must remove it from the row.'
     }
 
+    $uses = & $cli -w $work --json schema refs ItemStack --field count | ConvertFrom-Json
+    if ($uses.data.uses.Count -ne 6) { throw 'Expected six uses of the shared member in two workbooks.' }
+    $schemaBatch = @'
+{"operations":[
+  {"op":"field.rename","owner":"ItemStack","field":"count","to":"quantity"},
+  {"op":"field.update","owner":"ItemStack","field":"count","set":{"type":"long"},"convert":true},
+  {"op":"field.add","owner":"ItemStack","name":"bonus","type":"int","fill":"9"},
+  {"op":"enum.add","enum":"Rarity","name":"EPIC","no":4},
+  {"op":"rule.add","table":"Skill","rule":{"type":"rowCount","min":1}}
+]}
+'@
+    $prior = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
+    Set-Content -LiteralPath 'Schema changes.json' -Value $schemaBatch -Encoding utf8
+    $schemaPlan = & $cli -w $work --json schema apply --file 'Schema changes.json' --dry-run | ConvertFrom-Json
+    $checked = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
+    if (Compare-Object $prior $checked -Property Path,Hash) { throw 'Schema preview wrote files.' }
+    if (!$schemaPlan.data.planRevision -or $null -ne $schemaPlan.data.backup -or
+        ($schemaPlan.data.tables | Where-Object table -eq Stage).impact.filledCells -ne 5) {
+        throw 'Expected a verified schema plan without additional array elements.'
+    }
+    $schemaSaved = $schemaBatch | & $cli -w $work --json schema apply --stdin --if-match $schemaPlan.data.planRevision | ConvertFrom-Json
+    $backupId = $schemaSaved.data.backup.id
+    if (!$backupId -or !(Test-Path -LiteralPath (Join-Path $schemaSaved.data.backup.directory 'manifest.json'))) {
+        throw 'Expected a backed-up schema batch.'
+    }
+
     $before = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
     $count = & $cli -w $work --json row count Monster | ConvertFrom-Json
     $page = & $cli -w $work --json row list Monster --select 'id,total_exp' --limit 1 --if-match $count.data.revision | ConvertFrom-Json
@@ -92,6 +118,13 @@ try {
         $build = Join-Path $run.FullName "build/$target"
         dotnet run --project $consumer -c Release --artifacts-path $build "-p:ProtocolDir=$protocolDir" -- $dataDir $target
     }
+    $undo = & $cli -w $work --json schema restore $backupId --dry-run | ConvertFrom-Json
+    $restored = & $cli -w $work --json schema restore $backupId --if-match $undo.data.planRevision | ConvertFrom-Json
+    if (!$restored.data.backup.id) { throw 'Expected restore to back up the replaced files.' }
+    foreach ($original in $prior) {
+        if ((Get-FileHash -LiteralPath $original.Path).Hash -ne $original.Hash) { throw 'Restore changed source bytes.' }
+    }
+    & $cli -w $work --json validate | ConvertFrom-Json | Out-Null
 }
 finally {
     Pop-Location

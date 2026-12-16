@@ -90,18 +90,22 @@ public sealed partial class Workspace
             return Revision(JsonSerializer.Serialize(edits.Select(e => new
             {
                 kind = e.GetType().Name,
-                edit = Normalize(e)
+                edit = Normalize(e with { SourceIndex = null })
             })));
 
             static object Normalize(SchemaEdit edit) => edit switch
             {
-                FieldEdit field => field with { Set = Sort(field.Set), Unset = field.Unset?.Order(StringComparer.Ordinal).ToArray() },
+                FieldEdit field => field with
+                {
+                    Set = Sort(field.Set),
+                    Unset = field.Unset is { Length: > 0 } ? field.Unset.Order(StringComparer.Ordinal).ToArray() : null
+                },
                 RuleEdit rule => rule with { Attributes = Sort(rule.Attributes) },
                 _ => edit
             };
 
             static IReadOnlyDictionary<string, string>? Sort(IReadOnlyDictionary<string, string>? values) =>
-                values?.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary();
+                values is { Count: > 0 } ? values.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary() : null;
         }
 
         public SourceChange[] Differences(IReadOnlyDictionary<string, byte[]> declarations)

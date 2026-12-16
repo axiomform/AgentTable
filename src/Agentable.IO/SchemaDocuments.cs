@@ -184,11 +184,11 @@ public sealed partial class SchemaDocuments
             }
             catch (TableError ex)
             {
-                throw new TableError(ex.Code, ex.Message, ex.File, ex.Location ?? $"operations[{i}]", ex.Field);
+                throw new TableError(ex.Code, ex.Message, ex.File, ex.Location ?? $"operations[{edit.SourceIndex ?? i}]", ex.Field);
             }
             catch (XmlException ex)
             {
-                throw new TableError("XML", ex.Message, location: $"operations[{i}]");
+                throw new TableError("XML", ex.Message, location: $"operations[{edit.SourceIndex ?? i}]");
             }
 
             void Touch(string kind, SchemaOwner scope, string name)

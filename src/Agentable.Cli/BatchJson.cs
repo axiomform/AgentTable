@@ -22,7 +22,7 @@ internal static class BatchJson
                     ? value.GetString()! : throw new TableError("BATCH", $"Expected a string for {name}");
         });
 
-    private static T[] Read<T>(string? file, bool stdin, TextReader input, string property, Func<JsonElement, int, T> parse)
+    internal static T[] Read<T>(string? file, bool stdin, TextReader input, string property, Func<JsonElement, int, T> parse)
     {
         if (stdin == (file != null) || file is "")
             throw new TableError("SELECTION", "Specify exactly one of --file <path> or --stdin");

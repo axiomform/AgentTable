@@ -16,6 +16,7 @@ public sealed partial class Workspace
     public static SchemaUsage SchemaReferences(string directory, string name, string? local = null, string? member = null)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        if (!Directory.Exists(root)) throw new TableError("WORKSPACE", "Workspace directory does not exist", root);
         var xml = Discover(root).ToDictionary(f => f, File.ReadAllBytes);
         var source = new Workspace(root, null, declarations: xml);
         var owner = local != null ? new SchemaOwner(name, local) :

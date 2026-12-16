@@ -197,7 +197,7 @@ public sealed partial class CliApp
 
     private void RegisterSchemas()
     {
-        var group = new Command("schema", "Create and inspect XML schemas");
+        var group = new Command("schema", "Inspect, preview and safely edit XML schemas and their workbooks");
         root.Add(group);
         var name = new Argument<string>("table");
         var dir = new Option<string>("--dir") { Description = "Subdirectory relative to the workspace" };
@@ -210,7 +210,8 @@ public sealed partial class CliApp
             ws.Tables.Select(t => new { t.Schema.Name, t.Schema.Index, t.Schema.Targets, t.Xml, t.Xlsx, exists = File.Exists(t.Xlsx) }));
         Bind(group, new("show", "Show fields and constraints") { name }, (ws, p) =>
         {
-            var schema = ws.Find(p.GetValue(name)!).Schema;
+            var source = ws.Find(p.GetValue(name)!);
+            var schema = source.Schema;
             return new
             {
                 schema.Name,
@@ -219,7 +220,7 @@ public sealed partial class CliApp
                 schema.Comment,
                 schema.Reserved,
                 fields = schema.Fields.Select(DescribeField),
-                rules = schema.Rules.Select(DescribeRule),
+                rules = schema.Rules.Select((r, i) => DescribeRule(r, i, ws.RuleKeys(source.Xml)[i])),
                 localTypes = schema.LocalTypes.Select(DescribeType),
                 columns = schema.Columns.Select(c => new
                 {
@@ -232,10 +233,14 @@ public sealed partial class CliApp
         Bind(group, new("rules", "List workspace-wide rules"), (ws, _) => ws.Rules.Select(file => new
         {
             file.Name, xml = file.Path,
-            rules = file.Rules.Select(r => new { type = "uniqueAcross", fields = r.Fields.Select(f => f.ToString()) })
+            rules = file.Rules.Select((r, index) => new
+            {
+                index, digest = ws.RuleKeys(file.Path)[index], type = "uniqueAcross", fields = r.Fields.Select(f => f.ToString())
+            })
         }));
         Bind(group, new("validate", "Validate XML schemas only"), (ws, _) =>
             new { tables = ws.Tables.Count, sharedTypes = ws.SharedTypes.Count, ruleFiles = ws.Rules.Count });
+        RegisterSchemaChanges(group);
     }
 
     private static object DescribeField(Field f) => new
@@ -247,11 +252,11 @@ public sealed partial class CliApp
         layout = f.Type is ArrayFieldType ? (f.Layout ?? ArrayLayout.Columns).ToString().ToLowerInvariant() : null
     };
 
-    private static object DescribeRule(TableRule rule) => rule switch
+    private static object DescribeRule(TableRule rule, int index, string digest) => rule switch
     {
-        TableRule.Unique u => new { type = "unique", fields = u.Fields.Names },
-        TableRule.Sequence s => new { type = "sequence", s.Field, s.Start, s.Step, groupBy = s.GroupBy?.Names },
-        TableRule.RowCount r => new { type = "rowCount", r.Min, r.Max },
+        TableRule.Unique u => new { index, digest, type = "unique", fields = u.Fields.Names },
+        TableRule.Sequence s => new { index, digest, type = "sequence", s.Field, s.Start, s.Step, groupBy = s.GroupBy?.Names },
+        TableRule.RowCount r => new { index, digest, type = "rowCount", r.Min, r.Max },
         _ => throw new InvalidOperationException("Unknown table rule")
     };
 

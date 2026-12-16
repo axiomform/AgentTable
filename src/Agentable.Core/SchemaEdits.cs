@@ -9,7 +9,10 @@ public sealed record SchemaOwner(string? Table, string? Type = null)
 
 public enum SchemaAction { Add, Update, Rename, Drop }
 
-public abstract record SchemaEdit(SchemaAction Action);
+public abstract record SchemaEdit(SchemaAction Action)
+{
+    public int? SourceIndex { get; init; }
+}
 
 public sealed record FieldEdit(SchemaAction Action, SchemaOwner Owner, string Name,
     IReadOnlyDictionary<string, string>? Set = null, string[]? Unset = null, int? No = null, string? To = null,
