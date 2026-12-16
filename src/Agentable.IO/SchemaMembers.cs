@@ -114,6 +114,9 @@ public sealed partial class SchemaDocuments
         if (edit.Convert && (ElementType(edit.Owner.Table, before)?.Name == "struct" ||
                              ElementType(edit.Owner.Table, after)?.Name == "struct"))
             throw Invalid("Converting a struct requires an explicit member migration");
+        if (edit.Convert && before.Attribute("default") is { } original &&
+            (string?)after.Attribute("default") == original.Value && Scalars.TypeOf(newType) is { } scalar)
+            Scalars.CheckConversion(Scalars.TypeOf(oldType), new Field(1, edit.Name, new ScalarFieldType(scalar)), original.Value);
         var shrinking = !sheet && !move && oldArray &&
             int.TryParse((string?)before.Attribute("maxItems"), NumberStyles.None, CultureInfo.InvariantCulture, out var oldMax) &&
             int.TryParse((string?)after.Attribute("maxItems"), NumberStyles.None, CultureInfo.InvariantCulture, out var newMax) &&

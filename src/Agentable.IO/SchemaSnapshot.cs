@@ -11,6 +11,8 @@ public sealed class SchemaSnapshot
 
     internal SchemaSnapshot(IReadOnlyDictionary<string, byte[]> files) => this.files = files;
 
+    public bool DependsOn(IReadOnlySet<string> paths) => files.Keys.Any(paths.Contains);
+
     internal static byte[] FileHash(string path)
     {
         if (!File.Exists(path)) return [];

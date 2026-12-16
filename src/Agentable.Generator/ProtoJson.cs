@@ -49,7 +49,7 @@ internal static class ProtoJson
                 WriteObject(json, structure.Fields, (IReadOnlyDictionary<string, object>)value);
                 break;
             case EnumSchema enumeration:
-                json.WriteStringValue(ProtoSchema.Symbol(enumeration, (string)value));
+                json.WriteStringValue(ExportContract.Symbol(enumeration, (string)value));
                 break;
             default:
                 switch (value)

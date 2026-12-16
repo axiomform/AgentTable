@@ -10,17 +10,23 @@ public static class WorkspaceYaml
     public static WorkspaceSettings Load(string root)
     {
         var path = Path.Combine(root, "agentable.yaml");
-        Dictionary<string, OutputDirectories> targets = new(StringComparer.Ordinal);
-        var settings = new WorkspaceSettings(WorkspaceSettings.DefaultPackage, targets);
         try
         {
             var attributes = File.GetAttributes(path);
             if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                 throw new TableError("YAML", "Expected a regular workspace configuration file", path);
         }
-        catch (FileNotFoundException) { return settings; }
+        catch (FileNotFoundException) { return FromBytes(root, null); }
+        return FromBytes(root, File.ReadAllBytes(path));
+    }
 
-        using var input = File.OpenText(path);
+    public static WorkspaceSettings FromBytes(string root, byte[]? bytes)
+    {
+        Dictionary<string, OutputDirectories> targets = new(StringComparer.Ordinal);
+        var settings = new WorkspaceSettings(WorkspaceSettings.DefaultPackage, targets);
+        if (bytes == null) return settings;
+        var path = Path.Combine(root, "agentable.yaml");
+        using var input = new StreamReader(new MemoryStream(bytes, writable: false));
         var parser = new Parser(input);
         try
         {

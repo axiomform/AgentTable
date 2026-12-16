@@ -19,7 +19,7 @@ public static class ConfigGenerator
                 List<(ExportSchema Schema, IReadOnlyList<DataRow> Rows)> visible = [];
                 foreach (var table in batch.Tables)
                     if (export.Projection.Project(table.Schema) is { } schema) visible.Add((schema, table.Rows));
-                ProtoSchema.CheckSymbols(visible.Select(t => t.Schema));
+                ExportContract.CheckSymbols(visible.Select(t => t.Schema));
 
                 var proto = Destination(export.Output.ProtoOut, export.Name);
                 var json = Destination(export.Output.JsonOut, export.Name);
@@ -29,7 +29,7 @@ public static class ConfigGenerator
                     var name = schema.Name;
                     Names.CheckTable(name);
                     List<string> dependencies = [];
-                    foreach (var type in ProtoSchema.Dependencies(schema))
+                    foreach (var type in ExportContract.Dependencies(schema))
                     {
                         Names.CheckTable(type.Name);
                         var file = type.Name + ".proto";
