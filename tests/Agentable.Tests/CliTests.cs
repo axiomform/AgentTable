@@ -39,6 +39,31 @@ public abstract class CliWorkspace : TestWorkspace
 public sealed class CliTests : CliWorkspace
 {
     [Fact]
+    public void BatchExamplesInHelpCanBePreviewedFromStandardInput()
+    {
+        static string Example(string command)
+        {
+            var output = new StringWriter();
+            Assert.Equal(0, CliApp.Run(["row", command, "--help"], output, TextWriter.Null));
+            var help = output.ToString();
+            return help[help.IndexOf('{')..(help.LastIndexOf('}') + 1)];
+        }
+
+        var ws = Seed();
+        ws.Add("Item", new Dictionary<string, string> { ["id"] = "3", ["name"] = "Third" });
+        var before = Snapshot();
+        var apply = Pipe(Example("apply"), 0, "row", "apply", "Item", "--stdin", "--dry-run");
+        Assert.Equal(3, apply.GetProperty("data").GetProperty("changes").GetArrayLength());
+        Unchanged(before);
+
+        Replace("min=\"0\" default=\"0\"", "max=\"50\" default=\"0\"");
+        before = Snapshot();
+        var fix = Pipe(Example("repair"), 0, "row", "repair", "Item", "--stdin", "--dry-run");
+        Assert.Equal("40", fix.GetProperty("data").GetProperty("changes")[0].GetProperty("after").GetString());
+        Unchanged(before);
+    }
+
+    [Fact]
     public void HelpUsesEnglishAndRestoresTheCallersCulture()
     {
         var original = CultureInfo.CurrentUICulture;

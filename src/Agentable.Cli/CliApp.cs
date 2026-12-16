@@ -10,7 +10,7 @@ using Agentable.Generator;
 
 namespace Agentable.Cli;
 
-public sealed class CliApp
+public sealed partial class CliApp
 {
     // Row fields and keys are boxed. Keep counters such as migration impacts numeric.
     private sealed class RowValueConverter : JsonConverter<object>
@@ -32,6 +32,7 @@ public sealed class CliApp
     };
     private static readonly JsonSerializerOptions Pretty = new(Json) { WriteIndented = true };
     private readonly RootCommand root = new("Manage XML and XLSX configuration tables with Agentable");
+    private readonly Dictionary<Command, string> examples = [];
     private readonly Option<string> workspace = new("--workspace", "-w")
     {
         Description = "Configuration workspace directory",
@@ -77,12 +78,15 @@ public sealed class CliApp
                 return Fail(2, new("ARGUMENT", string.Join(Environment.NewLine, result.Errors.Select(e => e.Message))));
             if (result.Action is not HelpAction)
                 CultureInfo.CurrentUICulture = uiCulture;
-            return result.Invoke(new InvocationConfiguration
+            int exitCode = result.Invoke(new InvocationConfiguration
             {
                 Output = output,
                 Error = error,
                 EnableDefaultExceptionHandler = false
             });
+            if (result.Action is HelpAction && app.examples.TryGetValue(result.CommandResult.Command, out var example))
+                output.WriteLine(example);
+            return exitCode;
         }
         catch (TableError ex) { return Fail(3, ex); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -307,102 +311,5 @@ public sealed class CliApp
                 Refresh = p.GetValue(refresh),
                 Adopt = p.GetValue(adopt)
             }, p.GetValue(preview), p.GetValue(ifMatch)));
-    }
-
-    private void RegisterRows()
-    {
-        var group = new Command("row", "Query and edit table rows");
-        root.Add(group);
-        var name = new Argument<string>("table");
-        var key = Required("--key", "Primary key value");
-        var set = Many("--set", "Set path=value. Use JSON for a whole struct or array", true);
-        var where = Many("--where", "Match a scalar or enum path=value exactly. All conditions must match");
-        var select = Many("--select", "Return only these comma-separated field paths");
-        var source = new Option<bool>("--with-source") { Description = "Include source revision, Data row numbers and paths using XML defaults" };
-        var offset = new Option<int>("--offset") { Description = "Skip this many matching rows in workbook order" };
-        var limit = new Option<int>("--limit") { Description = "Maximum number of rows to return", DefaultValueFactory = _ => 100 };
-        var preview = new Option<bool>("--dry-run") { Description = "Verify all changes and preview the result without writing" };
-        var ifMatch = IfMatch();
-        var file = new Option<string>("--file") { Description = "Read the JSON batch from a UTF-8 file" };
-        var stdin = new Option<bool>("--stdin") { Description = "Read the JSON batch from standard input" };
-        Bind(group, new("add", "Add a row") { name, set, preview, ifMatch },
-            (ws, p) => Single(ws.Add(p.GetValue(name)!, Pairs(p, set), p.GetValue(preview), p.GetValue(ifMatch))));
-        Bind(group, new("get", "Get a row by primary key") { name, key, select, source, ifMatch }, (ws, p) =>
-        {
-            var table = ws.Find(p.GetValue(name)!).Schema;
-            var project = Projection(table, p.GetValue(select), p.GetValue(source));
-            var (row, revision) = ws.GetWithRevision(table.Name, p.GetValue(key)!, p.GetValue(source), p.GetValue(ifMatch));
-            return project(row, revision);
-        });
-        Bind(group, new("list", "Page through matching rows") { name, where, limit, offset, select, source, ifMatch }, (ws, p) =>
-        {
-            var table = ws.Find(p.GetValue(name)!).Schema;
-            var project = Projection(table, p.GetValue(select), p.GetValue(source));
-            var page = ws.Query(table.Name, Pairs(p, where), p.GetValue(limit), p.GetValue(offset),
-                p.GetValue(source), p.GetValue(ifMatch));
-            return new { page.Total, page.Offset, page.Limit, page.HasMore, page.Revision, rows = page.Rows.Select(r => project(r, null)) };
-        });
-        Bind(group, new("count", "Count all matching rows") { name, where, ifMatch },
-            (ws, p) => ws.Count(p.GetValue(name)!, Pairs(p, where), p.GetValue(ifMatch)));
-        Bind(group, new("update", "Update the specified fields") { name, key, set, preview, ifMatch },
-            (ws, p) => Single(ws.Update(p.GetValue(name)!, p.GetValue(key)!, Pairs(p, set),
-                p.GetValue(preview), p.GetValue(ifMatch))));
-        Bind(group, new("delete", "Delete a row by primary key") { name, key, preview, ifMatch },
-            (ws, p) => Single(ws.Delete(p.GetValue(name)!, p.GetValue(key)!, p.GetValue(preview), p.GetValue(ifMatch))));
-        Bind(group, new("apply", "Read a JSON object with an operations array of add, update and delete edits")
-            { name, file, stdin, preview, ifMatch }, (ws, p) =>
-        {
-            var table = ws.Find(p.GetValue(name)!).Schema;
-            var edits = BatchJson.Edits(table, p.GetValue(file), p.GetValue(stdin), input);
-            return ws.Apply(table.Name, edits, p.GetValue(preview), p.GetValue(ifMatch));
-        });
-
-        var location = new Option<string>("--location") { Description = "Cell reported by validate, for example Data!C2" };
-        var expect = new Option<string>("--expect") { Description = "Exact current cell text from the diagnostic's actual property" };
-        var value = new Option<string>("--value") { Description = "Replacement scalar or enum literal" };
-        Bind(group, new("repair", "Repair a reported cell or supply a JSON object with a repairs array")
-            { name, location, expect, value, file, stdin, preview, ifMatch }, (ws, p) =>
-        {
-            var address = p.GetValue(location);
-            var oldText = p.GetValue(expect);
-            var newText = p.GetValue(value);
-            var fromFile = p.GetValue(file);
-            var fromInput = p.GetValue(stdin);
-            CellRepair[] repairs;
-            if (address == null && oldText == null && newText == null)
-                repairs = BatchJson.Repairs(fromFile, fromInput, input);
-            else if (address != null && oldText != null && newText != null && fromFile == null && !fromInput)
-                repairs = [new(address, oldText, newText)];
-            else throw new TableError("SELECTION", "Use --location, --expect and --value together, or supply --file or --stdin");
-            return ws.Repair(p.GetValue(name)!, repairs, p.GetValue(preview), p.GetValue(ifMatch));
-        });
-
-        static object Single(RowWrite result)
-        {
-            var change = result.Changes.Single();
-            return new
-            {
-                change.Key, change.SourceRow, change.TargetRow, change.Before, change.After, result.Revision, result.Backup
-            };
-        }
-    }
-
-    private static Func<DataRow, string?, object> Projection(TableSchema table, string[]? select, bool withSource)
-    {
-        Dictionary<string, Func<DataRow, object?>> fields = [];
-        foreach (var path in (select ?? []).SelectMany(value => value.Split(',', StringSplitOptions.TrimEntries)))
-        {
-            if (path.Length == 0 || !fields.TryAdd(path, Assignments.Selector(table, path)))
-                throw new TableError("SELECTION", "Specify distinct nonempty paths with --select", field: path);
-        }
-        return (row, revision) =>
-        {
-            var values = fields.Count == 0 ? (object)row.Values : fields.ToDictionary(p => p.Key, p => p.Value(row));
-            if (!withSource) return values;
-            var defaulted = (row.Defaulted ?? []).Where(path => fields.Count == 0 || fields.Keys.Any(prefix =>
-                path == prefix || path.StartsWith(prefix + ".", StringComparison.Ordinal) ||
-                path.StartsWith(prefix + "[", StringComparison.Ordinal)));
-            return revision == null ? new { row.SourceRow, values, defaulted } : new { row.SourceRow, values, defaulted, revision };
-        };
     }
 }
