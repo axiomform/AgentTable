@@ -216,6 +216,12 @@ public sealed class Workspace
         return workbook.EditRows(edits, Backups, dryRun);
     }
 
+    public RepairResult Repair(string name, IReadOnlyList<CellRepair> repairs, bool dryRun = false, string? ifMatch = null)
+    {
+        using var workbook = Open(Find(name), ifMatch);
+        return workbook.Repair(repairs, Backups, dryRun);
+    }
+
     public RowWrite Add(string name, IReadOnlyDictionary<string, string> values, bool dryRun = false, string? ifMatch = null)
         => Apply(name, [new RowEdit.Add(values)], dryRun, ifMatch);
 

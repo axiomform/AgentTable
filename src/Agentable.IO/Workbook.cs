@@ -110,7 +110,8 @@ public sealed partial class Workbook : IDisposable
             catch (TableError ex) { inputs[i] = new(null, ex); }
         }
         return assembler.Read(row, inputs, (i, ex) =>
-            Report(Locate(ex, sourceSheet.Cell(row, physical[i]), spec[i].Name, origins), errors));
+            Report(Locate(ex, sourceSheet.Cell(row, physical[i]), spec[i].Name, origins,
+                inputs[i].Error == null ? inputs[i].Text ?? "" : null), errors));
     }
 
     private static bool Report(TableError error, ValidationErrors? errors)
@@ -120,9 +121,10 @@ public sealed partial class Workbook : IDisposable
         return errors.Full;
     }
 
-    private TableError Locate(TableError error, IXLCell cell, string field, IReadOnlyDictionary<string, SourceColumn>? origins)
+    private TableError Locate(TableError error, IXLCell cell, string field, IReadOnlyDictionary<string, SourceColumn>? origins,
+        string? actual = null)
     {
-        if (origins == null) return new(error.Code, error.Message, path, cell.Worksheet.Name + "!" + cell.Address, field);
+        if (origins == null) return new(error.Code, error.Message, path, cell.Worksheet.Name + "!" + cell.Address, field, actual);
         var row = cell.Address.RowNumber;
         if (!origins.TryGetValue(field, out var origin))
             return new(error.Code, error.Message, path, $"{SourceSheet(cell.Worksheet.Name, origins)}!{row}:{row}", field);

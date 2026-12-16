@@ -3,12 +3,13 @@ using System.Text.RegularExpressions;
 namespace Agentable.Core;
 
 public sealed class TableError(string code, string message, string? file = null,
-    string? location = null, string? field = null) : Exception(message)
+    string? location = null, string? field = null, string? actual = null) : Exception(message)
 {
     public string Code { get; } = code;
     public string? File { get; } = file;
     public string? Location { get; } = location;
     public string? Field { get; } = field;
+    public string? Actual { get; } = actual;
 }
 
 public sealed class ValidationErrors

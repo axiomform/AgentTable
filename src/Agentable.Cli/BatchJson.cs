@@ -6,7 +6,22 @@ namespace Agentable.Cli;
 
 internal static class BatchJson
 {
-    public static RowEdit[] Read(TableSchema schema, string? file, bool stdin, TextReader input)
+    public static RowEdit[] Edits(TableSchema schema, string? file, bool stdin, TextReader input) =>
+        Read(file, stdin, input, "operations", edit => Parse(schema, edit));
+
+    public static CellRepair[] Repairs(string? file, bool stdin, TextReader input) =>
+        Read(file, stdin, input, "repairs", item =>
+        {
+            if (item.ValueKind != JsonValueKind.Object || item.GetPropertyCount() != 3)
+                throw new TableError("BATCH", "A repair requires location, expect and value");
+            return new CellRepair(Literal("location"), Literal("expect"), Literal("value"));
+
+            string Literal(string name) =>
+                item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+                    ? value.GetString()! : throw new TableError("BATCH", $"Expected a string for {name}");
+        });
+
+    private static T[] Read<T>(string? file, bool stdin, TextReader input, string property, Func<JsonElement, T> parse)
     {
         if (stdin == (file != null) || file is "")
             throw new TableError("SELECTION", "Specify exactly one of --file <path> or --stdin");
@@ -17,17 +32,17 @@ internal static class BatchJson
                 new JsonDocumentOptions { AllowDuplicateProperties = false });
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || root.GetPropertyCount() != 1 ||
-                !root.TryGetProperty("operations", out var edits) || edits.ValueKind != JsonValueKind.Array ||
+                !root.TryGetProperty(property, out var edits) || edits.ValueKind != JsonValueKind.Array ||
                 edits.GetArrayLength() == 0)
-                throw new TableError("BATCH", "Expected an object containing only a nonempty operations array", file);
-            var result = new RowEdit[edits.GetArrayLength()];
+                throw new TableError("BATCH", $"Expected an object containing only a nonempty {property} array", file);
+            var result = new T[edits.GetArrayLength()];
             int index = 0;
             foreach (var edit in edits.EnumerateArray())
             {
-                try { result[index] = Parse(schema, edit); }
+                try { result[index] = parse(edit); }
                 catch (TableError ex)
                 {
-                    throw new TableError(ex.Code, ex.Message, file, $"operations[{index}]", ex.Field);
+                    throw new TableError(ex.Code, ex.Message, file, $"{property}[{index}]", ex.Field);
                 }
                 index++;
             }

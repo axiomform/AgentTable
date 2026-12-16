@@ -13,6 +13,10 @@ public sealed record RowChange(string Op, object Key, int? SourceRow, int? Targe
 public sealed record RowImpact(int Added, int Updated, int Deleted);
 public sealed record RowWrite(string Revision, string? Backup, RowImpact Impact, IReadOnlyList<RowChange> Changes);
 
+public sealed record CellRepair(string Location, string Expect, string Value);
+public sealed record CellChange(string Location, string Field, string Before, string After);
+public sealed record RepairResult(string Revision, string? Backup, IReadOnlyList<CellChange> Changes);
+
 // Resolve all keys against the original rows. Only the final state must satisfy non-key uniqueness.
 public sealed record PlannedRow(RowEdit Edit, object Key, DataRow? Original)
 {

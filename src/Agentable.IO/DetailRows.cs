@@ -150,10 +150,16 @@ public sealed partial class Workbook
 
         object? ReadLink(IXLCell cell, Field field, string label)
         {
-            try { return Scalars.Read(field, CellText(cell, field.Scalar)); }
+            string? actual = null;
+            try
+            {
+                actual = CellText(cell, field.Scalar) ?? "";
+                return Scalars.Read(field, actual);
+            }
             catch (TableError ex)
             {
-                Report(new(ex.Code, ex.Message, path, originalName + "!" + cell.Address, originalName + "[]." + label), errors);
+                Report(new(ex.Code, ex.Message, path, originalName + "!" + cell.Address, originalName + "[]." + label,
+                    origins == null ? actual : null), errors);
                 return null;
             }
         }
@@ -161,7 +167,9 @@ public sealed partial class Workbook
         void Error(string code, string message, int row, int col)
         {
             var label = col == 1 ? "owner_key" : "position";
-            Report(new(code, message, path, originalName + "!" + sourceSheet.Cell(row, col).Address, originalName + "[]." + label), errors);
+            var cell = sourceSheet.Cell(row, col);
+            Report(new(code, message, path, originalName + "!" + cell.Address, originalName + "[]." + label,
+                origins == null ? CellText(cell, col == 1 ? schema.Key.Scalar : ScalarType.Int) : null), errors);
         }
     }
 }

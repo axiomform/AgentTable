@@ -104,7 +104,7 @@ public sealed class CliApp
     {
         if (machine)
         {
-            var diagnostics = errors.Select(ex => new { ex.Code, ex.Message, ex.File, ex.Location, ex.Field });
+            var diagnostics = errors.Select(ex => new { ex.Code, ex.Message, ex.File, ex.Location, ex.Field, ex.Actual });
             output.WriteLine(JsonSerializer.Serialize(new { success = false, diagnostics }, Json));
         }
         else
@@ -318,7 +318,7 @@ public sealed class CliApp
         var limit = new Option<int>("--limit") { Description = "Maximum number of rows to return", DefaultValueFactory = _ => 100 };
         var preview = new Option<bool>("--dry-run") { Description = "Verify all changes and preview the result without writing" };
         var ifMatch = IfMatch();
-        var file = new Option<string>("--file") { Description = "Read a JSON operations array in an object from a UTF-8 file" };
+        var file = new Option<string>("--file") { Description = "Read the JSON batch from a UTF-8 file" };
         var stdin = new Option<bool>("--stdin") { Description = "Read the JSON batch from standard input" };
         Bind(group, new("add", "Add a row") { name, set, preview, ifMatch },
             (ws, p) => Single(ws.Add(p.GetValue(name)!, Pairs(p, set), p.GetValue(preview), p.GetValue(ifMatch))));
@@ -331,12 +331,32 @@ public sealed class CliApp
                 p.GetValue(preview), p.GetValue(ifMatch))));
         Bind(group, new("delete", "Delete a row by primary key") { name, key, preview, ifMatch },
             (ws, p) => Single(ws.Delete(p.GetValue(name)!, p.GetValue(key)!, p.GetValue(preview), p.GetValue(ifMatch))));
-        Bind(group, new("apply", "Apply one batch of add, update and delete operations to a single table")
+        Bind(group, new("apply", "Read a JSON object with an operations array of add, update and delete edits")
             { name, file, stdin, preview, ifMatch }, (ws, p) =>
         {
             var table = ws.Find(p.GetValue(name)!).Schema;
-            var edits = BatchJson.Read(table, p.GetValue(file), p.GetValue(stdin), input);
+            var edits = BatchJson.Edits(table, p.GetValue(file), p.GetValue(stdin), input);
             return ws.Apply(table.Name, edits, p.GetValue(preview), p.GetValue(ifMatch));
+        });
+
+        var location = new Option<string>("--location") { Description = "Cell reported by validate, for example Data!C2" };
+        var expect = new Option<string>("--expect") { Description = "Exact current cell text from the diagnostic's actual property" };
+        var value = new Option<string>("--value") { Description = "Replacement scalar or enum literal" };
+        Bind(group, new("repair", "Repair a reported cell or supply a JSON object with a repairs array")
+            { name, location, expect, value, file, stdin, preview, ifMatch }, (ws, p) =>
+        {
+            var address = p.GetValue(location);
+            var oldText = p.GetValue(expect);
+            var newText = p.GetValue(value);
+            var fromFile = p.GetValue(file);
+            var fromInput = p.GetValue(stdin);
+            CellRepair[] repairs;
+            if (address == null && oldText == null && newText == null)
+                repairs = BatchJson.Repairs(fromFile, fromInput, input);
+            else if (address != null && oldText != null && newText != null && fromFile == null && !fromInput)
+                repairs = [new(address, oldText, newText)];
+            else throw new TableError("SELECTION", "Use --location, --expect and --value together, or supply --file or --stdin");
+            return ws.Repair(p.GetValue(name)!, repairs, p.GetValue(preview), p.GetValue(ifMatch));
         });
 
         static object Single(RowWrite result)
