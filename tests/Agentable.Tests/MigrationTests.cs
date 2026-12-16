@@ -63,7 +63,7 @@ public sealed class MigrationTests : TestWorkspace
         ws = Replace("index=\"id\"", "index=\"name\"");
         Error("MIGRATION", () => ws.Sync("Item", new() { Refresh = true }, false));
         ws.Sync("Item", new() { Rekey = true }, false);
-        Assert.Equal(1, ws.Get("Item", "药水").Values["id"]);
+        Assert.Equal(1, ws.Get("Item", "Café voucher").Values["id"]);
     }
 
     [Fact]

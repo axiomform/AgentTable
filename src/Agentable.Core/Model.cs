@@ -29,13 +29,13 @@ public sealed record TableSchema(string Name, string Index, IReadOnlyList<Field>
     public Field Key => GetField(Index);
 
     public Field GetField(string name) => Fields.FirstOrDefault(f => f.Name == name)
-        ?? throw new TableError("UNKNOWN_FIELD", $"表 {Name} 没有字段 {name}", field: name);
+        ?? throw new TableError("UNKNOWN_FIELD", $"Table {Name} has no field named {name}", field: name);
 
     public void Validate()
     {
         Names.CheckTable(Name);
         if (Fields.Count is 0 or > 16384)
-            throw new TableError("SCHEMA_SIZE", "字段数必须在 1 到 16384 之间");
+            throw new TableError("SCHEMA_SIZE", "A table must contain between 1 and 16384 fields");
 
         HashSet<int> numbers = [];
         HashSet<string> names = [];
@@ -43,14 +43,14 @@ public sealed record TableSchema(string Name, string Index, IReadOnlyList<Field>
                      .Concat(Reserved.Select(r => (r.No, r.Name))))
         {
             if (no is < 1 or > 536870911 or (>= 19000 and <= 19999) || !numbers.Add(no))
-                throw new TableError("FIELD_NUMBER", $"字段编号 {no} 非法、重复或已保留", field: name);
+                throw new TableError("FIELD_NUMBER", $"Field number {no} is invalid, duplicated, or reserved", field: name);
             Names.CheckField(name);
             if (!names.Add(name))
-                throw new TableError("FIELD_NAME", $"重复或保留的字段名 {name}", field: name);
+                throw new TableError("FIELD_NAME", $"Duplicate or reserved field name '{name}'", field: name);
         }
         if (Key.Type is not (ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong or ScalarType.String)
             || Key.Default != null)
-            throw new TableError("INVALID_INDEX", "主键必须是无默认值的整数或字符串字段", field: Index);
+            throw new TableError("INVALID_INDEX", "The primary key must be an integer or string field without a default value", field: Index);
 
         foreach (var field in Fields)
             Scalars.ValidateConstraints(field);
@@ -66,12 +66,12 @@ public static class Names
     {
         if (!Regex.IsMatch(name, @"\A[A-Z][A-Za-z0-9]{0,99}\z")
             || Regex.IsMatch(name, @"\A(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
-            throw new TableError("TABLE_NAME", $"表名应为 PascalCase 且能用作文件名，收到 {name}");
+            throw new TableError("TABLE_NAME", $"Table name '{name}' must use PascalCase and be a valid file name");
     }
 
     public static void CheckField(string name)
     {
         if (name.Length > 100 || !Regex.IsMatch(name, @"\A[a-z][a-z0-9]*(_[a-z][a-z0-9]*)*\z"))
-            throw new TableError("FIELD_NAME", $"字段名应为小写 snake_case，收到 {name}", field: name);
+            throw new TableError("FIELD_NAME", $"Field name '{name}' must use lowercase snake_case", field: name);
     }
 }

@@ -15,7 +15,7 @@ public static class SafeFiles
         WithTemp(path, updated, temp =>
         {
             if (File.Exists(Path.Combine(Path.GetDirectoryName(path)!, "~$" + Path.GetFileName(path))))
-                throw new TableError("BUSY", "Excel 正在编辑该文件，请先关闭工作簿", path);
+                throw new TableError("BUSY", "Close the workbook in Excel before saving changes", path);
             Directory.CreateDirectory(backupDir);
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (file.Length != original.Length)
@@ -27,7 +27,7 @@ public static class SafeFiles
             File.Replace(temp, path, backup);
         });
         return backup;
-        TableError Changed() => new("CONFLICT", "读取后文件已被修改，请重新加载", path);
+        TableError Changed() => new("CONFLICT", "The file has changed since it was read. Reload it and try again", path);
     }
 
     private static void WithTemp(string path, byte[] bytes, Action<string> publish)

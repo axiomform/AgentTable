@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Agentable.Cli;
 
@@ -15,6 +16,26 @@ public sealed class CliTests : TestWorkspace
         var result = JsonSerializer.Deserialize<JsonElement>(stdout.ToString());
         Assert.Equal(expected == 0, result.GetProperty("success").GetBoolean());
         return expected == 0 ? result.GetProperty("data") : result.GetProperty("diagnostics")[0];
+    }
+
+    [Fact]
+    public void HelpUsesEnglishAndRestoresTheCallersCulture()
+    {
+        var original = CultureInfo.CurrentUICulture;
+        try
+        {
+            var culture = CultureInfo.GetCultureInfo("zh-CN");
+            CultureInfo.CurrentUICulture = culture;
+            var output = new StringWriter();
+            Assert.Equal(0, CliApp.Run(["--help"], output, TextWriter.Null));
+            Assert.Contains("Usage:", output.ToString());
+            Assert.Contains("Show version information", output.ToString());
+            Assert.Equal(culture, CultureInfo.CurrentUICulture);
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = original;
+        }
     }
 
     [Fact]
@@ -39,21 +60,21 @@ public sealed class CliTests : TestWorkspace
     [Fact]
     public void FullCommandLineWorkflow()
     {
-        Invoke(0, "schema", "create", "Item", "--dir", "Game/物品",
+        Invoke(0, "schema", "create", "Item", "--dir", "Game/Café",
             "--field", "id:int", "--field", "name:string", "--field", "sell_price:long");
         Assert.Equal(1, Invoke(0, "schema", "list").GetArrayLength());
         Assert.Equal(3, Invoke(0, "schema", "show", "Item").GetProperty("fields").GetArrayLength());
         Invoke(0, "schema", "validate");
         Invoke(0, "xlsx", "create", "--all");
         Assert.Equal(0, Invoke(0, "xlsx", "create", "--all").GetArrayLength());
-        Invoke(0, "row", "add", "Item", "--set", "id=12", "--set", "name=药水 A=2", "--set", "sell_price=100");
-        Assert.Equal("药水 A=2", Invoke(0, "row", "get", "Item", "--key", "12").GetProperty("name").GetString());
+        Invoke(0, "row", "add", "Item", "--set", "id=12", "--set", "name=Café voucher A=2", "--set", "sell_price=100");
+        Assert.Equal("Café voucher A=2", Invoke(0, "row", "get", "Item", "--key", "12").GetProperty("name").GetString());
         Invoke(0, "row", "update", "Item", "--key", "12", "--set", "sell_price=999");
         Assert.Equal(1, Invoke(0, "row", "list", "Item", "--where", "sell_price=999", "--limit", "1").GetArrayLength());
         Assert.Equal(0, Invoke(0, "row", "list", "Item", "--where", "sell_price=100").GetArrayLength());
         Invoke(0, "validate");
         string proto = Path.Combine(Root, "SDK with space");
-        string data = Path.Combine(Root, "数据");
+        string data = Path.Combine(Root, "Café data");
         Invoke(0, "generate", "--proto-out", proto, "--json-out", data);
         Assert.EndsWith("Item.proto", Assert.Single(Directory.GetFiles(proto)));
         Assert.Contains("\"sellPrice\": \"999\"", File.ReadAllText(Assert.Single(Directory.GetFiles(data))));

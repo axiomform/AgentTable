@@ -17,13 +17,13 @@ public sealed class Workspace
     public Workspace(string directory)
     {
         root = Path.GetFullPath(directory);
-        if (!Directory.Exists(root)) throw new TableError("WORKSPACE", "工作目录不存在", root);
+        if (!Directory.Exists(root)) throw new TableError("WORKSPACE", "Workspace directory does not exist", root);
         foreach (var file in Discover(root).Order(StringComparer.Ordinal))
         {
             var schema = SchemaXml.Load(file);
             var xlsx = Path.Combine(Path.GetDirectoryName(file)!, schema.Name + ".xlsx");
             if (!sources.TryAdd(schema.Name, new(schema, file, xlsx)))
-                throw new TableError("DUPLICATE_TABLE", $"表名 {schema.Name} 与 {sources[schema.Name].Xml} 冲突", file);
+                throw new TableError("DUPLICATE_TABLE", $"Table {schema.Name} is already defined in {sources[schema.Name].Xml}", file);
         }
     }
 
@@ -33,13 +33,13 @@ public sealed class Workspace
         if (!File.Exists(path))
         {
             const string guide = """
-                # 配表工作目录
+                # Configuration workspace
 
-                - 同目录放置 Name.table.xml 与 Name.xlsx，字段定义只改 XML。Data 首行为字段名，第二行起为数据。
-                - 先用 agentable -w . schema list 和 xlsx diff 表名 检查现状。修改字段时显式指定 --add、--drop、--rename、--convert 或 --rekey。先带 --dry-run 预览。
-                - 编辑数据使用 row add/get/list/update/delete，禁止公式。长整数以文本录入。
-                - 运行 agentable -w . validate，随后运行 agentable -w . generate --proto-out ./out/proto --json-out ./out/json。
-                - 保留 .agentable/backups 中的本地备份。生成物不作为输入。
+                - Keep `Name.table.xml` and `Name.xlsx` together. Define fields only in XML. On the `Data` worksheet, put field names in row 1 and start data in row 2.
+                - Inspect the workspace with `agentable -w . schema list` and `agentable -w . xlsx diff <table>`. Specify each change explicitly with `--add`, `--drop`, `--rename`, `--convert`, or `--rekey`. Preview `xlsx sync` with `--dry-run` first.
+                - Use `row add`, `row get`, `row list`, `row update`, and `row delete` to work with rows. Enter 64-bit integers as text. Do not use formulas.
+                - Run `agentable -w . validate`, then `agentable -w . generate --proto-out ./out/proto --json-out ./out/json`.
+                - Keep local backups in `.agentable/backups`. Never use generated files as inputs.
                 """;
             SafeFiles.Create(path, Encoding.UTF8.GetBytes(guide + "\n"));
         }
@@ -67,32 +67,32 @@ public sealed class Workspace
     public IReadOnlyList<TableSource> Tables => sources.Values.ToArray();
 
     public TableSource Find(string name) => sources.TryGetValue(name, out var table)
-        ? table : throw new TableError("TABLE_NOT_FOUND", $"找不到表 {name}", root);
+        ? table : throw new TableError("TABLE_NOT_FOUND", $"Table {name} was not found", root);
 
     public TableSource CreateSchema(string name, string dir, string index, string[] declarations)
     {
         Names.CheckTable(name);
-        if (sources.ContainsKey(name)) throw new TableError("DUPLICATE_TABLE", $"表 {name} 已存在");
+        if (sources.ContainsKey(name)) throw new TableError("DUPLICATE_TABLE", $"Table {name} already exists");
         if (declarations.Length == 0) declarations = [$"{index}:int"];
         var fields = declarations.Select((spec, i) =>
         {
             var parts = spec.Split(':');
-            if (parts.Length != 2) throw new TableError("FIELD", $"字段应为 name:type，收到 {spec}");
+            if (parts.Length != 2) throw new TableError("FIELD", $"Expected a field declaration in the form name:type, got '{spec}'");
             return new Field(i + 1, parts[0], Scalars.TypeOf(parts[1]));
         }).ToArray();
         var schema = new TableSchema(name, index, fields, []);
         schema.Validate();
         var folder = root;
-        if (Path.IsPathRooted(dir)) throw new TableError("DIRECTORY", "--dir 仅限工作目录内部的相对路径");
+        if (Path.IsPathRooted(dir)) throw new TableError("DIRECTORY", "--dir must be a relative path within the workspace");
         foreach (var part in dir.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
         {
             if (part == ".") continue;
             if (part == ".." || IgnoredDirectories.Contains(part) || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 part.EndsWith('.') || part.EndsWith(' '))
-                throw new TableError("DIRECTORY", $"无效或保留的目录 {part}");
+                throw new TableError("DIRECTORY", $"Invalid or reserved directory name '{part}'");
             folder = Path.Combine(folder, part);
             if (Directory.Exists(folder) && File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
-                throw new TableError("DIRECTORY", "禁止穿过链接创建配表", folder);
+                throw new TableError("DIRECTORY", "Cannot create a table through a directory link", folder);
         }
         Directory.CreateDirectory(folder);
         var table = new TableSource(schema, Path.Combine(folder, name + ".table.xml"), Path.Combine(folder, name + ".xlsx"));
@@ -104,7 +104,7 @@ public sealed class Workspace
     public string CreateWorkbook(string name)
     {
         var table = Find(name);
-        if (File.Exists(table.Xlsx)) throw new TableError("EXISTS", "工作簿已存在", table.Xlsx);
+        if (File.Exists(table.Xlsx)) throw new TableError("EXISTS", "Workbook already exists", table.Xlsx);
         Workbook.Create(table.Xlsx, table.Schema);
         return table.Xlsx;
     }
@@ -112,9 +112,9 @@ public sealed class Workspace
     private static Workbook Open(TableSource source)
     {
         if (!File.Exists(source.Xlsx))
-            throw new TableError("XLSX_MISSING", $"请先执行 xlsx create {source.Schema.Name}", source.Xlsx);
+            throw new TableError("XLSX_MISSING", $"Run 'xlsx create {source.Schema.Name}' first", source.Xlsx);
         if (File.GetAttributes(source.Xlsx).HasFlag(FileAttributes.ReparsePoint))
-            throw new TableError("XLSX_LINK", "工作簿不能是链接", source.Xlsx);
+            throw new TableError("XLSX_LINK", "Workbook paths cannot be links", source.Xlsx);
         return new Workbook(source.Xlsx, source.Schema);
     }
 
@@ -140,7 +140,7 @@ public sealed class Workspace
 
     public IReadOnlyList<TableData> LoadAll()
     {
-        if (sources.Count == 0) throw new TableError("EMPTY", "未发现 *.table.xml", root);
+        if (sources.Count == 0) throw new TableError("EMPTY", "No *.table.xml files found", root);
         return sources.Keys.Select(Read).ToArray();
     }
 
@@ -148,7 +148,7 @@ public sealed class Workspace
 
     public IReadOnlyList<DataRow> Query(string name, IReadOnlyDictionary<string, string> where, int limit)
     {
-        if (limit < 1) throw new TableError("LIMIT", "--limit 必须为正整数");
+        if (limit < 1) throw new TableError("LIMIT", "--limit must be a positive integer");
         var table = Read(name);
         var filter = where.ToDictionary(x => x.Key, x => Scalars.Parse(table.Schema.GetField(x.Key), x.Value));
         return table.Rows.Where(row => filter.All(f => Equals(f.Value, row.Values[f.Key]))).Take(limit).ToArray();
@@ -159,7 +159,7 @@ public sealed class Workspace
         var index = data.Schema.Index;
         var value = Scalars.Read(data.Schema.Key, key);
         return data.Rows.FirstOrDefault(row => Equals(row.Values[index], value))
-            ?? throw new TableError("ROW_NOT_FOUND", $"{data.Schema.Name} 中没有主键 {key}");
+            ?? throw new TableError("ROW_NOT_FOUND", $"Table {data.Schema.Name} has no row with primary key '{key}'");
     }
 
     public RowChange Add(string name, IReadOnlyDictionary<string, string> values)
@@ -173,7 +173,7 @@ public sealed class Workspace
 
     public RowChange Update(string name, string key, IReadOnlyDictionary<string, string> values)
     {
-        if (values.Count == 0) throw new TableError("SET", "请明确指定 --set");
+        if (values.Count == 0) throw new TableError("SET", "Specify at least one field with --set");
         var table = Find(name);
         using var workbook = Open(table);
         var row = Lookup(workbook.Read(), key);

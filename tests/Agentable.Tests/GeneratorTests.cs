@@ -13,9 +13,9 @@ public sealed class GeneratorTests : TestWorkspace
     public void ScribanSchemaAndJsonMatchCompiledContract()
     {
         File.WriteAllText(Path.Combine(Root, "Example.table.xml"), """
-            <table name="Example" index="id" comment="示例">
+            <table name="Example" index="id" comment="Example">
               <reserved no="9" name="old_field"/>
-              <field no="1" name="id" type="int" comment="编号"/>
+              <field no="1" name="id" type="int" comment="ID"/>
               <field no="2" name="count" type="uint"/>
               <field no="3" name="sell_price" type="long"/>
               <field no="4" name="uid" type="ulong"/>
@@ -69,7 +69,7 @@ public sealed class GeneratorTests : TestWorkspace
         var ws = Seed();
         var dir = Path.Combine(Root, "out");
         var item = Assert.Single(ConfigGenerator.Generate(ws.LoadAll(), dir, dir));
-        Assert.Contains("药水", File.ReadAllText(item.Json));
+        Assert.Contains("Café voucher", File.ReadAllText(item.Json));
         Assert.Contains("\"canSell\": false", File.ReadAllText(item.Json));
         Assert.DoesNotContain("// \n", File.ReadAllText(item.Proto));
         ws.Delete("Item", "1");

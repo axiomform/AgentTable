@@ -26,7 +26,7 @@ public sealed class Workbook : IDisposable
         try
         {
             if (book.Worksheets.Count != 1 || book.Worksheet(1).Name != "Data")
-                throw new TableError("SHEET", "工作簿只能含一个名为 Data 的工作表");
+                throw new TableError("SHEET", "The workbook must contain exactly one worksheet named Data");
             sheet = book.Worksheet(1);
             Layout = WorkbookFormat.Inspect(book, sheet);
         }
@@ -54,7 +54,9 @@ public sealed class Workbook : IDisposable
     {
         var diff = Layout.Compare(schema);
         if (diff.NeedsSync)
-            throw new TableError("SYNC_REQUIRED", $"请先执行 xlsx diff {schema.Name} 并显式迁移，缺少 [{string.Join(",", diff.Missing)}]，多余 [{string.Join(",", diff.Extra)}]，签名变化 [{string.Join(",", diff.Changed)}]", path);
+            throw new TableError("SYNC_REQUIRED", $"Run 'xlsx diff {schema.Name}' and specify the migration explicitly. " +
+                $"Missing columns [{string.Join(",", diff.Missing)}], extra columns [{string.Join(",", diff.Extra)}], " +
+                $"changed signatures [{string.Join(",", diff.Changed)}]", path);
 
         var columns = ColumnMap();
         var unique = schema.Fields.Where(f => f.Unique || f.Name == schema.Index)
@@ -70,9 +72,9 @@ public sealed class Workbook : IDisposable
                 {
                     var value = Scalars.Read(field, CellText(cell, field.Type));
                     if (field.Name == schema.Index && value is string key && string.IsNullOrWhiteSpace(key))
-                        throw new TableError("REQUIRED", "主键不能为空白");
+                        throw new TableError("REQUIRED", "The primary key cannot be blank");
                     if (unique.TryGetValue(field.Name, out var seen) && !seen.TryAdd(value, row))
-                        throw new TableError("DUPLICATE", $"{field.Name} 的值 {value} 与第 {seen[value]} 行重复");
+                        throw new TableError("DUPLICATE", $"Value '{value}' for field {field.Name} duplicates the value in row {seen[value]}");
                     values.Add(field.Name, value);
                 }
                 catch (TableError ex)
@@ -93,17 +95,17 @@ public sealed class Workbook : IDisposable
 
     private static string? CellText(IXLCell cell, ScalarType type)
     {
-        if (cell.HasFormula) throw new TableError("FORMULA", "不允许公式");
+        if (cell.HasFormula) throw new TableError("FORMULA", "Formulas are not allowed");
         if (cell.Value.IsBlank) return null;
         if (cell.Value.IsNumber && type is ScalarType.Long or ScalarType.ULong &&
             Math.Abs(cell.GetDouble()) >= 1_000_000_000_000_000d)
-            throw new TableError("PRECISION", "超过 15 位的整数必须从原始值以文本格式录入");
+            throw new TableError("PRECISION", "Enter integers with more than 15 digits as text using the original value");
         return cell.DataType switch
         {
             XLDataType.Boolean => Scalars.Text(cell.GetBoolean()),
             XLDataType.Number => Scalars.Text(cell.GetDouble()),
             XLDataType.Text => cell.GetString(),
-            _ => throw new TableError("CELL_TYPE", $"不支持的单元格类型 {cell.DataType}")
+            _ => throw new TableError("CELL_TYPE", $"Unsupported cell type {cell.DataType}")
         };
     }
 
@@ -151,7 +153,7 @@ public sealed class Workbook : IDisposable
                 }
                 var cell = sheet.Cell(row, columns[from]);
                 if (cell.HasFormula)
-                    throw new TableError("FORMULA", "不允许公式", path, "Data!" + cell.Address, from);
+                    throw new TableError("FORMULA", "Formulas are not allowed", path, "Data!" + cell.Address, from);
                 if (request.Convert.Contains(field.Name))
                 {
                     try
@@ -167,7 +169,7 @@ public sealed class Workbook : IDisposable
                 else values[i] = cell.Value;
             }
             if (values.All(v => v.IsBlank || v.IsText && v.GetText().Length == 0))
-                throw new TableError("EMPTY_ROW", $"迁移会清空第 {row} 行", path);
+                throw new TableError("EMPTY_ROW", $"The migration would leave row {row} empty", path);
             for (int i = 0; i < width; i++)
                 SetLiteral(sheet.Cell(row, i + 1), i < fields.Length ? values[i] : default);
         }
@@ -184,16 +186,16 @@ public sealed class Workbook : IDisposable
         var columns = ColumnMap();
         int number = row ?? (sheet.LastRowUsed(XLCellsUsedOptions.Contents)!.RowNumber() + 1);
         if (row == null && !values.ContainsKey(schema.Index))
-            throw new TableError("REQUIRED", $"缺少主键 {schema.Index}", path);
+            throw new TableError("REQUIRED", $"Missing primary key {schema.Index}", path);
         if (row != null && values.ContainsKey(schema.Index))
-            throw new TableError("IMMUTABLE_KEY", "不允许使用 update 修改主键", path);
+            throw new TableError("IMMUTABLE_KEY", "The update command cannot change the primary key", path);
         foreach (var (name, text) in values)
         {
             var field = schema.GetField(name);
             SetLiteral(sheet.Cell(number, columns[name]), AsCell(field, text));
         }
         if (row == null && sheet.Row(number).IsEmpty(XLCellsUsedOptions.Contents))
-            throw new TableError("REQUIRED", "禁止添加空记录", path);
+            throw new TableError("REQUIRED", "Cannot add an empty row", path);
         WorkbookFormat.UpdateFilter(sheet, columns.Count);
     }
 
@@ -213,7 +215,7 @@ public sealed class Workbook : IDisposable
         var after = check.Read();
         if (before.Rows.Count != after.Rows.Count ||
             before.Rows.Zip(after.Rows).Any(pair => !pair.First.Values.SequenceEqual(pair.Second.Values)))
-            throw new TableError("ROUNDTRIP", "保存后数据发生变化，已取消写入", path);
+            throw new TableError("ROUNDTRIP", "Saving changed the data. The write was canceled", path);
         return SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory);
     }
 

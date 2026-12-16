@@ -4,11 +4,11 @@ package config;
 
 option csharp_namespace = "Game.Config";
 
-// 示例
+// Example
 message ExampleRow {
   reserved 9;
   reserved "old_field";
-  // 编号
+  // ID
   optional int32 id = 1;
   optional uint32 count = 2;
   optional int64 sell_price = 3;

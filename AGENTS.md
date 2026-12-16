@@ -1,18 +1,26 @@
-# Agentable 开发约定
+# Agentable development guidelines
 
-本仓库实现 .NET 10 配表工具。先读 README.md 和 docs/v1.md。工作目录和 CLI 当前目录是两个独立概念。
+Agentable is a .NET 10 tool for configuration tables. Read [docs/v1.md](docs/v1.md) first. The workspace directory and the CLI process's current directory are independent.
 
-## 边界
+## Language and Documentation
 
-- XML 是唯一结构来源。一张表由同目录的 Name.table.xml 和 Name.xlsx 组成。按工作目录递归发现，禁止引入手工注册表。
-- Data 工作表仅含字段名和标量数据。保留原始行列定位，禁止猜测列名、删除数据、静默转型或执行单元格公式。
-- 迁移逐项显式指定。先预览，写入前检查文件冲突，保存备份。生成和校验只读源文件。
-- Generator 只消费已校验的表。通过内嵌 Scriban 模板生成 .proto，独立输出 ProtoJSON。禁止在产品代码中调用 protoc 或生成 C#。首版不实现 MCP、迁移表达式和嵌套字段。
-- CLI 负责参数和结果展示。业务规则放入 Core 和 Application，文件细节留在 IO。新增依赖在 Directory.Packages.props 集中管理。
+- Reply in the user's language unless they request another language.
+- Use English for code, identifiers, comments, logs, exceptions, diagnostics, and Git commit messages.
+- Write all project documentation in English, including architecture documents, API documentation, agent instructions, skills, and supporting documents.
+- Create only documentation needed to develop, test, or maintain the project. Leave public-facing overviews, showcases, and end-user guides for a separate publication task.
+- Preserve the original language of third-party code, licenses, generated content, external diagnostics, and user data.
 
-## 验证
+## Design boundaries
 
-- 在仓库根目录运行 `dotnet build Agentable.slnx -c Release` 和 `dotnet test Agentable.slnx -c Release`。
-- 修改模板或 JSON 时，检查 tests/Agentable.Tests 中的协议样例和 Google.Protobuf 往返测试。测试可使用 protoc。
-- 修改写入或迁移时，用临时目录覆盖预览、失败不写入、保留原值和显式操作的场景。不要在用户配表上做破坏性测试。
-- 保持文档命令与实际 CLI 同步。不要提交构建缓存、备份或测试输出。遵循现有 .agents/skills/git/SKILL.md 的 Git 约定。
+- XML is the sole source of schema definitions. Each table pairs `Name.table.xml` with `Name.xlsx` in the same directory. Discover tables recursively within the workspace. Do not add a manual registry.
+- The `Data` worksheet contains only field names and scalar values. Preserve source row and column locations. Never guess column names, discard data, silently convert values, or evaluate cell formulas.
+- Specify each migration operation explicitly. Preview the migration, check for file conflicts before writing, and save a backup. Validation and generation must leave source files unchanged.
+- The generator accepts only validated tables. Generate `.proto` files with the embedded Scriban template and write ProtoJSON separately. Never invoke protoc or generate C# in production code. MCP, migration expressions, and nested fields are outside the scope of V1.
+- Keep argument handling and result presentation in the CLI, business rules in Core and Application, and file handling in IO. Manage new dependencies centrally in `Directory.Packages.props`.
+
+## Verification
+
+- From the repository root, run `dotnet build Agentable.slnx -c Release` and `dotnet test Agentable.slnx -c Release`.
+- When changing templates or JSON, check the reference schema and Google.Protobuf round-trip tests in `tests/Agentable.Tests`. Tests may use protoc.
+- When changing writes or migrations, use temporary directories to test previews, failures that leave files unchanged, preservation of original values, and explicit operations. Never run destructive tests on user tables.
+- Keep documented commands in sync with the CLI. Exclude build caches, backups, and test output from commits. Follow the Git conventions in `.agents/skills/git/SKILL.md`.

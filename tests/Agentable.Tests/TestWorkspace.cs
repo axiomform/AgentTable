@@ -12,16 +12,16 @@ public abstract class TestWorkspace : IDisposable
     protected Workspace Seed()
     {
         File.WriteAllText(Xml, """
-            <table name="Item" index="id" comment="道具表">
+            <table name="Item" index="id" comment="Items">
               <field no="1" name="id" type="int" min="1" />
-              <field no="2" name="name" type="string" unique="true" maxLength="32" comment="名称" />
+              <field no="2" name="name" type="string" unique="true" maxLength="32" comment="Name" />
               <field no="3" name="price" type="int" min="0" default="0" />
               <field no="4" name="can_sell" type="bool" default="false" />
             </table>
             """);
         var ws = new Workspace(Root);
         ws.CreateWorkbook("Item");
-        ws.Add("Item", new Dictionary<string, string> { ["id"] = "1", ["name"] = "药水", ["price"] = "100" });
+        ws.Add("Item", new Dictionary<string, string> { ["id"] = "1", ["name"] = "Café voucher", ["price"] = "100" });
         return ws;
     }
 

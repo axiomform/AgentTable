@@ -32,7 +32,7 @@ public static class ProtoJson
                     case double d: json.WriteNumber(jsonName, d); break;
                     case string s: json.WriteString(jsonName, s); break;
                     case long or ulong: json.WriteString(jsonName, Scalars.Text(value)); break;
-                    default: throw new TableError("PROTOJSON", $"无法写入字段 {key}");
+                    default: throw new TableError("PROTOJSON", $"Cannot write field {key} to ProtoJSON");
                 }
             }
             json.WriteEndObject();

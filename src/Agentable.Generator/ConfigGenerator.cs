@@ -39,7 +39,7 @@ public static class ConfigGenerator
 
         string Stage(string target)
         {
-            if (Directory.Exists(target)) throw new TableError("OUTPUT", "输出目标是目录", target);
+            if (Directory.Exists(target)) throw new TableError("OUTPUT", "The output file path points to a directory", target);
             var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
             pending.Add((temp, target));
             return temp;

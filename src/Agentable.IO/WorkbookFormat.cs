@@ -10,16 +10,16 @@ internal static class WorkbookFormat
 
     internal static SheetLayout Inspect(XLWorkbook book, IXLWorksheet sheet)
     {
-        if (sheet.MergedRanges.Any()) throw new TableError("MERGED", "Data 不允许合并单元格");
+        if (sheet.MergedRanges.Any()) throw new TableError("MERGED", "The Data worksheet cannot contain merged cells");
         var last = sheet.LastColumnUsed(XLCellsUsedOptions.Contents)?.ColumnNumber() ?? 0;
-        if (last == 0) throw new TableError("HEADER", "Data 缺少首行表头");
+        if (last == 0) throw new TableError("HEADER", "The first row of the Data worksheet must contain field names");
         List<string> headers = [];
         HashSet<string> names = [];
         for (int i = 1; i <= last; i++)
         {
             var cell = sheet.Cell(1, i);
             if (cell.HasFormula || cell.DataType != XLDataType.Text || !names.Add(cell.GetString()))
-                throw new TableError("HEADER", "字段名为空、重复或不是文本", location: "Data!" + cell.Address);
+                throw new TableError("HEADER", "Field names must be nonempty, unique text values", location: "Data!" + cell.Address);
             Names.CheckField(cell.GetString());
             headers.Add(cell.GetString());
         }
@@ -31,11 +31,11 @@ internal static class WorkbookFormat
             var parts = property.Value.ToString()!.Split(':');
             if (parts.Length != 3 || !int.TryParse(parts[0], CultureInfo.InvariantCulture, out var no)
                 || !bool.TryParse(parts[2], out var key))
-                throw new TableError("BINDING", $"损坏的字段签名 {name}");
+                throw new TableError("BINDING", $"Invalid field signature for {name}");
             signatures.Add(name, new(name, no, Scalars.TypeOf(parts[1]), key));
         }
         if (signatures.Count != 0 && !names.SetEquals(signatures.Keys))
-            throw new TableError("BINDING", "工作簿表头与上次同步不一致，请还原表头后显式迁移");
+            throw new TableError("BINDING", "The headers have changed since the last sync. Restore the original headers before migrating explicitly");
         return new(headers.ToArray(), signatures);
     }
 
@@ -63,10 +63,10 @@ internal static class WorkbookFormat
             var note = header.CreateComment();
             note.Author = "Agentable";
             var lines = new List<string> { $"{field.Name}  #{field.No}  {field.TypeName}", field.Comment ?? "",
-                key ? "主键" : field.Default == null ? "必填" : "默认值 " + field.Default };
-            if (field.Min != null || field.Max != null) lines.Add($"范围 [{field.Min}, {field.Max}]");
-            if (field.MinLength != null || field.MaxLength != null) lines.Add($"长度 [{field.MinLength}, {field.MaxLength}]");
-            if (field.Unique) lines.Add("唯一");
+                key ? "Primary key" : field.Default == null ? "Required" : "Default " + field.Default };
+            if (field.Min != null || field.Max != null) lines.Add($"Range [{field.Min}, {field.Max}]");
+            if (field.MinLength != null || field.MaxLength != null) lines.Add($"Length [{field.MinLength}, {field.MaxLength}]");
+            if (field.Unique) lines.Add("Unique");
             note.AddText(string.Join("\n", lines));
             var column = sheet.Column(i + 1);
             column.Width = Math.Clamp(field.Name.Length + 6, field.Type is ScalarType.Long or ScalarType.ULong ? 24 : 16, 42);

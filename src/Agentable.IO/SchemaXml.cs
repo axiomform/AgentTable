@@ -18,18 +18,18 @@ public static class SchemaXml
             });
             var root = XDocument.Load(input, LoadOptions.SetLineInfo).Root!;
             if (root.Name != "table")
-                throw Bad(root, "根元素必须为 table");
+                throw Bad(root, "The root element must be table");
             Check(root, "name", "index", "comment");
             var name = Required(root, "name");
             if (Path.GetFileName(path) != name + ".table.xml")
-                throw Bad(root, $"文件名必须为 {name}.table.xml");
+                throw Bad(root, $"The file must be named {name}.table.xml");
 
             List<Field> fields = [];
             List<Reserved> reserved = [];
             foreach (var node in root.Elements())
             {
                 if (node.HasElements)
-                    throw Bad(node, "不支持嵌套结构");
+                    throw Bad(node, "Nested elements are not supported");
                 if (node.Name == "field")
                 {
                     Check(node, "no", "name", "type", "comment", "default", "min", "max", "minLength", "maxLength", "unique");
@@ -41,7 +41,7 @@ public static class SchemaXml
                         {
                             null or "false" => false,
                             "true" => true,
-                            _ => throw Bad(node, "unique 只支持 true 或 false")
+                            _ => throw Bad(node, "The unique attribute must be true or false")
                         }));
                 }
                 else if (node.Name == "reserved")
@@ -49,7 +49,7 @@ public static class SchemaXml
                     Check(node, "no", "name");
                     reserved.Add(new Reserved(Number(node, "no"), Required(node, "name")));
                 }
-                else throw Bad(node, $"未知元素 {node.Name}");
+                else throw Bad(node, $"Unknown element {node.Name}");
             }
             var table = new TableSchema(name, Required(root, "index"), fields, reserved, (string?)root.Attribute("comment"));
             table.Validate();
@@ -84,17 +84,17 @@ public static class SchemaXml
     {
         foreach (var attr in node.Attributes())
             if (!attributes.Contains(attr.Name.ToString()))
-                throw Bad(node, $"未知属性 {attr.Name}");
+                throw Bad(node, $"Unknown attribute {attr.Name}");
         if (node.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value)))
-            throw Bad(node, "不允许在元素中填写文本");
+            throw Bad(node, "Elements cannot contain text");
     }
 
     private static string Required(XElement node, string key) =>
-        (string?)node.Attribute(key) ?? throw Bad(node, $"缺少属性 {key}");
+        (string?)node.Attribute(key) ?? throw Bad(node, $"Missing required attribute {key}");
 
     private static int Number(XElement node, string key) =>
         int.TryParse(Required(node, key), NumberStyles.None, CultureInfo.InvariantCulture, out var n)
-            ? n : throw Bad(node, $"{key} 应为非负整数");
+            ? n : throw Bad(node, $"{key} must be a nonnegative integer");
 
     private static int? OptionalNumber(XElement node, string key) => node.Attribute(key) == null ? null : Number(node, key);
     private static TableError Bad(XElement element, string message) =>

@@ -34,14 +34,14 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
     public MigrationPlan Plan(TableSchema table, Migration request)
     {
         if (Bindings.Count == 0 && !request.Adopt)
-            throw Conflict("工作簿没有历史签名，请先核对表头后显式使用 --adopt");
+            throw Conflict("This workbook has no field signatures. Check the headers and run sync with --adopt");
         if (Bindings.Count > 0 && request.Adopt)
-            throw Conflict("已存在字段签名，不能 --adopt");
+            throw Conflict("Cannot use --adopt because the workbook already has field signatures");
         if (request.Adopt && Compare(table).NeedsSync)
-            throw Conflict("--adopt 仅适用于字段完全匹配的工作簿");
+            throw Conflict("--adopt requires workbook headers that match the XML fields");
         if (request.Rename.Count == 0 && request.Add.Length + request.Drop.Length + request.Convert.Length == 0
             && !request.Reorder && !request.Rekey && !request.Refresh && !request.Adopt)
-            throw Conflict("请逐项指定迁移操作，或使用 --refresh 刷新展示信息");
+            throw Conflict("Specify each migration operation or use --refresh to update the workbook formatting");
 
         var target = table.Fields.ToDictionary(f => f.Name);
         var map = new Dictionary<string, string>(); // destination -> source
@@ -50,7 +50,7 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
         bool rekey = false;
         foreach (var from in request.Rename.Keys)
             if (!Headers.Contains(from) || target.ContainsKey(from) || !target.ContainsKey(request.Rename[from]))
-                throw Conflict($"--rename {from} 必须从已移除的旧字段指向新增字段");
+                throw Conflict($"--rename {from} must map a removed field to a new field");
 
         foreach (var from in Headers)
         {
@@ -59,15 +59,15 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
             {
                 dropped.Add(from);
                 if (Bindings.TryGetValue(from, out var old) && table.Fields.Any(f => f.No == old.No))
-                    throw Conflict($"字段 {from} 的编号 {old.No} 仍在使用，请核对 --rename");
+                    throw Conflict($"Field number {old.No} for {from} is still in use. Check the --rename mapping");
                 if (old?.IsKey == true) rekey = true;
                 continue;
             }
             if (!map.TryAdd(to, from))
-                throw Conflict($"字段 {to} 存在多个来源");
+                throw Conflict($"Multiple source columns map to field {to}");
             if (!Bindings.TryGetValue(from, out var previous)) continue;
             if (field.No != previous.No)
-                throw Conflict($"禁止修改 {from} 的编号 {previous.No}");
+                throw Conflict($"Field {from} must keep its original number {previous.No}");
             if (field.Type != previous.Type)
                 converted.Add(to);
             if (previous.IsKey != (table.Index == to)) rekey = true;
@@ -77,10 +77,10 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
         RequireExact("--drop", request.Drop, dropped);
         RequireExact("--convert", request.Convert, converted);
         if (rekey != request.Rekey)
-            throw Conflict("主键身份变更必须且只能显式使用 --rekey");
+            throw Conflict("Use --rekey if and only if the primary key changes");
         foreach (var (name, text) in request.Fill)
         {
-            if (!added.Contains(name)) throw Conflict($"--fill {name} 只允许填充本次新增的字段");
+            if (!added.Contains(name)) throw Conflict($"--fill {name} can only set a field added in this migration");
             Scalars.Read(target[name], text);
         }
 
@@ -91,7 +91,7 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
     private static void RequireExact(string flag, string[] given, IEnumerable<string> required)
     {
         if (!given.Order().SequenceEqual(required.Order()))
-            throw Conflict($"{flag} 需逐个指定 [{string.Join(", ", required)}]，收到 [{string.Join(", ", given)}]");
+            throw Conflict($"{flag} must specify exactly [{string.Join(", ", required)}], got [{string.Join(", ", given)}]");
     }
 
     private static TableError Conflict(string reason) => new("MIGRATION", reason);

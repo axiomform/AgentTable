@@ -75,7 +75,7 @@ public sealed class WorkspaceTests : TestWorkspace
         var ws = Seed();
         var original = File.ReadAllBytes(Xlsx);
         Error("DUPLICATE", () => ws.Add("Item", new Dictionary<string, string> { ["id"] = "1", ["name"] = "B" }));
-        Error("DUPLICATE", () => ws.Add("Item", new Dictionary<string, string> { ["id"] = "2", ["name"] = "药水" }));
+        Error("DUPLICATE", () => ws.Add("Item", new Dictionary<string, string> { ["id"] = "2", ["name"] = "Café voucher" }));
         Error("RANGE", () => ws.Update("Item", "1", new Dictionary<string, string> { ["price"] = "-1" }));
         Error("IMMUTABLE_KEY", () => ws.Update("Item", "1", new Dictionary<string, string> { ["id"] = "2" }));
         Error("REQUIRED", () => ws.Update("Item", "1", new Dictionary<string, string> { ["name"] = "" }));

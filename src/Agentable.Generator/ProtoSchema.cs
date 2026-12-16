@@ -11,7 +11,7 @@ public static class ProtoSchema
     {
         const string name = "Agentable.Generator.Templates.Table.proto.sbn";
         using var source = typeof(ProtoSchema).Assembly.GetManifestResourceStream(name)
-            ?? throw new InvalidOperationException($"缺少内嵌模板 {name}");
+            ?? throw new InvalidOperationException($"Embedded template {name} was not found");
         using var reader = new StreamReader(source);
         var template = Template.Parse(reader.ReadToEnd(), name);
         if (template.HasErrors) throw new InvalidOperationException(string.Join("\n", template.Messages));
