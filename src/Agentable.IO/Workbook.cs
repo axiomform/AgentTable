@@ -165,8 +165,13 @@ public sealed class Workbook : IDisposable
     {
         try
         {
-            if (cell.HasFormula) throw new TableError("FORMULA", "Formulas are not allowed");
-            if (convertTo == null) return cell.Value;
+            if (convertTo == null)
+            {
+                if (cell.HasFormula) throw new TableError("FORMULA", "Formulas are not allowed");
+                if (cell.DataType is XLDataType.DateTime or XLDataType.TimeSpan or XLDataType.Error)
+                    throw new TableError("CELL_TYPE", $"Unsupported cell type {cell.DataType}");
+                return cell.Value;
+            }
             var text = CellText(cell, Layout.Bindings[name].Type, convertTo.Type);
             return AsCell(convertTo, text);
         }

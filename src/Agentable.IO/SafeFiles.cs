@@ -16,7 +16,6 @@ public static class SafeFiles
         {
             if (File.Exists(Path.Combine(Path.GetDirectoryName(path)!, "~$" + Path.GetFileName(path))))
                 throw new TableError("BUSY", "Close the workbook in Excel before saving changes", path);
-            Directory.CreateDirectory(backupDir);
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (file.Length != original.Length)
                 throw Changed();
@@ -24,6 +23,7 @@ public static class SafeFiles
             file.ReadExactly(current);
             if (!original.AsSpan().SequenceEqual(current))
                 throw Changed();
+            Directory.CreateDirectory(backupDir);
             File.Replace(temp, path, backup);
         });
         return backup;

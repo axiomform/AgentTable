@@ -192,18 +192,32 @@ public sealed class MigrationTests : TestWorkspace
         Assert.True(saved.Worksheet(1).Cell("B8").Value.IsBlank);
     }
 
-    [Fact]
-    public void RejectFormulasEvenInDroppedColumns()
+    [Theory]
+    [InlineData(true, "FORMULA")]
+    [InlineData(false, "CELL_TYPE")]
+    public void RejectUnsupportedCellsEvenInDroppedColumns(bool formula, string code)
     {
         Seed();
         using (var book = new XLWorkbook(Xlsx))
         {
-            book.Worksheet(1).Cell("D2").FormulaA1 = "A2=1";
+            var cell = book.Worksheet(1).Cell("D2");
+            if (formula) cell.FormulaA1 = "A2=1";
+            else
+            {
+                cell.Value = new DateTime(2026, 1, 1);
+                cell.Style.DateFormat.Format = "yyyy-mm-dd";
+            }
             book.Save();
+        }
+        using (var check = new XLWorkbook(Xlsx))
+        {
+            var cell = check.Worksheet(1).Cell("D2");
+            if (formula) Assert.True(cell.HasFormula);
+            else Assert.Equal(XLDataType.DateTime, cell.DataType);
         }
         var ws = Replace("<field no=\"4\" name=\"can_sell\" type=\"bool\" default=\"false\" />",
             "<reserved no=\"4\" name=\"can_sell\"/>");
-        var error = RejectMigration(ws, new() { Drop = ["can_sell"] }, "FORMULA");
+        var error = RejectMigration(ws, new() { Drop = ["can_sell"] }, code);
         Assert.Equal("Data!D2", error.Location);
     }
 

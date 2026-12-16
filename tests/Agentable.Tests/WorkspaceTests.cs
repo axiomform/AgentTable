@@ -87,6 +87,40 @@ public sealed class WorkspaceTests : TestWorkspace
     }
 
     [Fact]
+    public void AChangeOfEqualLengthBlocksPublicationWithoutCreatingBackupStorage()
+    {
+        var ws = new Workspace(Root);
+        ws.CreateSchema("Item", ".", "id", []);
+        ws.CreateWorkbook("Item");
+        var original = File.ReadAllBytes(Xlsx);
+        var edited = original.ToArray();
+        edited[^1] ^= 1;
+        File.WriteAllBytes(Xlsx, edited);
+        var backups = Path.Combine(Root, ".agentable", "backups");
+        Error("CONFLICT", () => SafeFiles.ReplaceWorkbook(Xlsx, original, original, backups));
+        Assert.Equal(edited, File.ReadAllBytes(Xlsx));
+        Assert.False(Directory.Exists(backups));
+        Assert.Empty(Directory.GetFiles(Root, "*.tmp", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void InvalidHeaderDiagnosticsIdentifyThePhysicalColumn()
+    {
+        var ws = Seed();
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            book.Worksheet(1).Cell("C1").Value = "Sell Price";
+            book.Save();
+        }
+        var error = Assert.Single(Workspace.Validate(Root, 10).Errors);
+        Assert.Equal("FIELD_NAME", error.Code);
+        Assert.Equal(Xlsx, error.File);
+        Assert.Equal("Data!C1", error.Location);
+        Assert.Equal("Sell Price", error.Field);
+        Error("FIELD_NAME", () => ws.LoadAll());
+    }
+
+    [Fact]
     public void PreserveLiteralTextAcrossUpdatesAndMigration()
     {
         var ws = Seed();

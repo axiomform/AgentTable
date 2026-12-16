@@ -18,10 +18,16 @@ internal static class WorkbookFormat
         for (int i = 1; i <= last; i++)
         {
             var cell = sheet.Cell(1, i);
-            if (cell.HasFormula || cell.DataType != XLDataType.Text || !names.Add(cell.GetString()))
-                throw new TableError("HEADER", "Field names must be nonempty, unique text values", location: "Data!" + cell.Address);
-            Names.CheckField(cell.GetString());
-            headers.Add(cell.GetString());
+            var name = cell.HasFormula || cell.DataType != XLDataType.Text ? null : cell.GetString();
+            if (string.IsNullOrEmpty(name) || !names.Add(name))
+                throw new TableError("HEADER", "Field names must be nonempty, unique text values",
+                    location: "Data!" + cell.Address, field: name);
+            try { Names.CheckField(name); }
+            catch (TableError ex)
+            {
+                throw new TableError(ex.Code, ex.Message, location: "Data!" + cell.Address, field: name);
+            }
+            headers.Add(name);
         }
 
         Dictionary<string, ColumnBinding> signatures = [];
