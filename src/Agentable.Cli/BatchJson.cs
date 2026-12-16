@@ -7,10 +7,11 @@ namespace Agentable.Cli;
 internal static class BatchJson
 {
     public static RowEdit[] Edits(TableSchema schema, string? file, bool stdin, TextReader input) =>
-        Read(file, stdin, input, "operations", edit => Parse(schema, edit));
+        Read(file, stdin, input, "operations", (edit, i) =>
+            Parse(schema, edit) with { Source = (file, $"operations[{i}]") });
 
     public static CellRepair[] Repairs(string? file, bool stdin, TextReader input) =>
-        Read(file, stdin, input, "repairs", item =>
+        Read(file, stdin, input, "repairs", (item, _) =>
         {
             if (item.ValueKind != JsonValueKind.Object || item.GetPropertyCount() != 3)
                 throw new TableError("BATCH", "A repair requires location, expect and value");
@@ -21,7 +22,7 @@ internal static class BatchJson
                     ? value.GetString()! : throw new TableError("BATCH", $"Expected a string for {name}");
         });
 
-    private static T[] Read<T>(string? file, bool stdin, TextReader input, string property, Func<JsonElement, T> parse)
+    private static T[] Read<T>(string? file, bool stdin, TextReader input, string property, Func<JsonElement, int, T> parse)
     {
         if (stdin == (file != null) || file is "")
             throw new TableError("SELECTION", "Specify exactly one of --file <path> or --stdin");
@@ -38,7 +39,10 @@ internal static class BatchJson
                 throw new TableError("BATCH", $"Expected an object containing only a nonempty {property} array", file);
             var result = new T[edits.GetArrayLength()];
             foreach (var edit in edits.EnumerateArray())
-                result[++index] = parse(edit);
+            {
+                index++;
+                result[index] = parse(edit, index);
+            }
             return result;
         }
         catch (TableError ex) when (index >= 0)

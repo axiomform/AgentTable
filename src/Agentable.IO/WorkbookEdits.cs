@@ -26,6 +26,15 @@ public sealed partial class Workbook
             if (number > XLHelper.MaxRowNumber)
                 throw new TableError("SCHEMA_SIZE", "No free rows at the end of Data", path);
             if (item.Edit is RowEdit.Add) added++;
+            try { WriteRow(item, number); }
+            catch (TableError ex) when (ex.Location == null && item.Edit.Source is { } source)
+            {
+                throw new TableError(ex.Code, ex.Message, source.File, source.Location, ex.Field);
+            }
+        }
+
+        void WriteRow(PlannedRow item, int number)
+        {
             var values = item.Edit is RowEdit.Update update ? update.Set : ((RowEdit.Add)item.Edit).Set;
             var data = values.Where(p => !schema.Details.ContainsKey(Assignments.Root(p.Key))).ToDictionary();
             foreach (var (name, text) in Assignments.Expand(schema.Layout, data))

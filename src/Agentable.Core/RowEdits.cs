@@ -2,6 +2,8 @@ namespace Agentable.Core;
 
 public abstract record RowEdit
 {
+    public (string? File, string Location)? Source { get; init; }
+
     public sealed record Add(IReadOnlyDictionary<string, string> Set) : RowEdit;
     public sealed record Update(string Key, IReadOnlyDictionary<string, string> Set) : RowEdit;
     public sealed record Delete(string Key) : RowEdit;
@@ -29,7 +31,16 @@ public sealed record PlannedRow(RowEdit Edit, object Key, DataRow? Original)
         var plan = new PlannedRow[edits.Count];
         for (int i = 0; i < edits.Count; i++)
         {
-            var edit = edits[i];
+            try { plan[i] = Resolve(edits[i]); }
+            catch (TableError ex) when (edits[i].Source is { } source)
+            {
+                throw new TableError(ex.Code, ex.Message, source.File, source.Location, ex.Field);
+            }
+        }
+        return plan;
+
+        PlannedRow Resolve(RowEdit edit)
+        {
             var text = edit switch
             {
                 RowEdit.Add add => add.Set.GetValueOrDefault(schema.Index) ??
@@ -45,16 +56,15 @@ public sealed record PlannedRow(RowEdit Edit, object Key, DataRow? Original)
             if (edit is RowEdit.Add && original != null)
                 throw new TableError("DUPLICATE", $"Key '{key}' already exists in row {original.SourceRow}", field: schema.Index);
             if (edit is not RowEdit.Add && original == null)
-                throw new TableError("ROW_NOT_FOUND", $"Table {schema.Name} has no row with primary key '{text}'");
+                throw new TableError("ROW_NOT_FOUND", $"Table {schema.Name} has no row with primary key '{text}'", field: schema.Index);
             if (edit is RowEdit.Update change)
             {
                 if (change.Set.Count == 0) throw new TableError("SET", "Specify at least one field to update");
                 if (change.Set.ContainsKey(schema.Index))
                     throw new TableError("IMMUTABLE_KEY", "The update command cannot change the primary key", field: schema.Index);
             }
-            plan[i] = new(edit, key, original);
+            return new(edit, key, original);
         }
-        return plan;
     }
 
     public RowChange Describe(DataRow? target)

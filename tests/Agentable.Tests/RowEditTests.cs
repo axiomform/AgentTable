@@ -163,6 +163,36 @@ public sealed class RowEditTests : CliWorkspace
     }
 
     [Fact]
+    public void BatchDiagnosticsRetainTheInputOperationOrPhysicalCell()
+    {
+        var ws = new Workspace(Root);
+        ws.CreateSchema("Item", ".", "id", ["id:int", "costs:int[]:2"]);
+        ws.CreateWorkbook("Item");
+        ws.Add("Item", new Dictionary<string, string> { ["id"] = "1", ["costs[0]"] = "5" });
+        const string repeated = """
+            {"operations":[{"op":"update","key":1,"set":{"costs":[8]}},{"op":"delete","key":1}]}
+            """;
+        var file = Path.Combine(Root, "edits.json");
+        File.WriteAllText(file, repeated);
+        var before = Snapshot();
+        var duplicate = Invoke(3, "row", "apply", "Item", "--file", file);
+        Assert.Equal("DUPLICATE", duplicate.GetProperty("code").GetString());
+        Assert.Equal(file, duplicate.GetProperty("file").GetString());
+        Assert.Equal("operations[1]", duplicate.GetProperty("location").GetString());
+        Assert.Equal("id", duplicate.GetProperty("field").GetString());
+        const string invalid = """
+            {"operations":[{"op":"add","set":{"id":2}},{"op":"update","key":1,"set":{"costs":["x"]}}]}
+            """;
+        var error = Apply(invalid, 3, "--dry-run").GetProperty("diagnostics")[0];
+        Assert.Equal("operations[1]", error.GetProperty("location").GetString());
+        Assert.Equal("costs[0]", error.GetProperty("field").GetString());
+        var cell = Apply(invalid.Replace("\"x\"", "1.5"), 3).GetProperty("diagnostics")[0];
+        Assert.Equal(Xlsx, cell.GetProperty("file").GetString());
+        Assert.Equal("Data!B2", cell.GetProperty("location").GetString());
+        Unchanged(before);
+    }
+
+    [Fact]
     public void InvalidUnicodeIsRejectedWithoutPublishingOrReplacingText()
     {
         Seed();
