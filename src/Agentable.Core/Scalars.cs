@@ -71,16 +71,16 @@ public static class Scalars
 
     // Check before writing the new value. Reopening the workbook only detects losses
     // during serialization, after the original integer or text may already be gone.
-    public static void CheckConversion(ScalarType? source, Field target, string text)
+    public static void CheckConversion(ScalarType? source, Field target, string text, bool useExactIntegerText = false)
     {
         var value = Parse(target, text);
         var loss = source switch
         {
             ScalarType.String => Text(value) != text,
-            ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong
-                when value is double or float =>
-                !BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, Invariant, out var number) ||
-                number != new BigInteger(Convert.ToDouble(value, Invariant)),
+            ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong when value is double or float =>
+                !ExactInteger(Convert.ToDouble(value, Invariant)),
+            ScalarType.Float or ScalarType.Double when !useExactIntegerText && value is int or uint or long or ulong =>
+                !ExactInteger(source == ScalarType.Float ? float.Parse(text, Invariant) : double.Parse(text, Invariant)),
             ScalarType.Double when value is float single =>
                 !double.TryParse(text, NumberStyles.Float, Invariant, out var number) || number != single,
             _ => false
@@ -88,6 +88,9 @@ public static class Scalars
         if (loss)
             throw new TableError("PRECISION", $"Converting '{text}' to {target.TypeName} would change its value or spelling",
                 field: target.Name);
+
+        bool ExactInteger(double real) =>
+            BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, Invariant, out var integer) && integer == new BigInteger(real);
     }
 
     public static void ValidateConstraints(Field field)

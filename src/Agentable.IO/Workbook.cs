@@ -270,7 +270,7 @@ public sealed partial class Workbook : IDisposable
 
     private static bool IsEmpty(XLCellValue value) => value.IsBlank || value.IsText && value.GetText().Length == 0;
 
-    private XLCellValue MigrationValue(IXLCell cell, string name, Field? convertTo)
+    private XLCellValue MigrationValue(IXLCell cell, string name, Field? convertTo, bool recoverIntegerText = false)
     {
         try
         {
@@ -285,7 +285,8 @@ public sealed partial class Workbook : IDisposable
             var text = CellText(cell, sourceType, convertTo.Scalar);
             // A renamed enclosing type changes the signature but not the stored leaf.
             if (sourceType != null && sourceType == convertTo.Scalar) return cell.Value;
-            if (!string.IsNullOrEmpty(text)) Scalars.CheckConversion(sourceType, convertTo, text);
+            if (!string.IsNullOrEmpty(text))
+                Scalars.CheckConversion(sourceType, convertTo, text, recoverIntegerText && cell.DataType == XLDataType.Text);
             return AsCell(convertTo, text);
         }
         catch (TableError ex)

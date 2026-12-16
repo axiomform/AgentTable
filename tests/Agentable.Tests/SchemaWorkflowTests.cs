@@ -158,6 +158,39 @@ public sealed class SchemaWorkflowTests : SchemaCliWorkspace
     }
 
     [Fact]
+    public void ConvertingAnInheritedDoubleCannotRecoverDigitsThatChangeTheEffectiveDefault()
+    {
+        Seed();
+        Change("field", "add", "Item", "score", "--type", "double", "--default", "9007199254740993");
+        var row = Invoke(0, "row", "get", "Item", "--key", "1");
+        Assert.Equal(9007199254740992d, row.GetProperty("score").GetDouble());
+        Rejected("PRECISION", "field", "update", "Item", "score", "--type", "long", "--convert");
+        Change("field", "update", "Item", "score", "--type", "long", "--default", "9007199254740992", "--convert");
+        Assert.Equal("9007199254740992", Invoke(0, "row", "get", "Item", "--key", "1").GetProperty("score").GetString());
+        using var book = new XLWorkbook(Xlsx);
+        Assert.True(book.Worksheet("Data").Cell("E2").Value.IsBlank);
+    }
+
+    [Theory]
+    [InlineData("float", "int", "16777217")]
+    [InlineData("double", "long", "9007199254740993")]
+    [InlineData("double", "ulong", "18446744073709551615")]
+    public void ConversionChecksOriginalTypedValuesEvenWhenStoredAsText(string from, string to, string literal)
+    {
+        Invoke(0, "schema", "create", "Item", "--field", "id:int", "--field", "score:" + from);
+        Invoke(0, "xlsx", "create", "Item");
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            book.Worksheet("Data").Cell("A2").Value = 1;
+            book.Worksheet("Data").Cell("B2").Value = literal;
+            book.Save();
+        }
+        var error = Rejected("PRECISION", "field", "update", "Item", "score", "--type", to, "--convert");
+        Assert.Equal("score", error.GetProperty("field").GetString());
+        Assert.Equal("Data!B2", error.GetProperty("location").GetString());
+    }
+
+    [Fact]
     public void EnumRetirementChecksDefaultsCellsAndReservedPairs()
     {
         Seed();

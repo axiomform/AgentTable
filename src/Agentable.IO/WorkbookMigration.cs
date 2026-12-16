@@ -9,11 +9,17 @@ public sealed partial class Workbook
 {
     public MigrationResult Migrate(Migration request, string backupDirectory, bool dryRun)
     {
-        var candidate = PrepareMigration(request);
+        // With the target XML already on disk, sync can recover a complete integer
+        // literal stored as Excel text. V5 has the original schema and checks the
+        // effective source value before converting even a text-backed number.
+        var candidate = BuildMigration(request, null, recoverIntegerText: true);
         return new(candidate.Plan, candidate.Impact, Revision, Publish(candidate.Bytes, backupDirectory, dryRun));
     }
 
-    public PreparedMigration PrepareMigration(Migration request, Relations? relations = null)
+    public PreparedMigration PrepareMigration(Migration request, Relations relations) =>
+        BuildMigration(request, relations, recoverIntegerText: false);
+
+    private PreparedMigration BuildMigration(Migration request, Relations? relations, bool recoverIntegerText)
     {
         if (request.Relayout.Length != 0)
             return MoveArrays(ArrayRelayout.Prepare(Layout, schema, request), relations);
@@ -81,7 +87,8 @@ public sealed partial class Workbook
                     if (origins.TryGetValue(field.Name, out var from))
                     {
                         var convert = conversions.Contains(field.Name);
-                        values[i] = MigrationValue(sourceSheet.Cell(row, from.Column), from.Name, convert ? field : null);
+                        values[i] = MigrationValue(sourceSheet.Cell(row, from.Column), from.Name, convert ? field : null,
+                            recoverIntegerText);
                         if (convert && !IsEmpty(values[i])) converted++;
                     }
                     else
