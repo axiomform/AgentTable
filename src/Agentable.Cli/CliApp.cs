@@ -70,7 +70,8 @@ public sealed class CliApp
         try
         {
             CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
-            var result = app.root.Parse(args);
+            // Keys and repair literals beginning with @ must never be interpreted as response files.
+            var result = app.root.Parse(args, new ParserConfiguration { ResponseFileTokenReplacer = null });
             machine = result.GetValue(app.json);
             if (result.Errors.Count > 0)
                 return Fail(2, new("ARGUMENT", string.Join(Environment.NewLine, result.Errors.Select(e => e.Message))));

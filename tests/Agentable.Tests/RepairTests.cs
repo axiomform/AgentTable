@@ -36,6 +36,32 @@ public sealed class RepairTests : CliWorkspace
     }
 
     [Fact]
+    public void AtPrefixedKeysAndRepairLiteralsNeverReadResponseFiles()
+    {
+        var file = Path.Combine(Root, "value.txt");
+        File.WriteAllText(file, "wrong");
+        var literal = "@" + file;
+        var ws = new Workspace(Root);
+        ws.CreateSchema("Item", ".", "id", ["id:string", "name:string"]);
+        ws.CreateWorkbook("Item");
+        ws.Add("Item", new Dictionary<string, string> { ["id"] = literal, ["name"] = "A" });
+        Assert.Equal(literal, Invoke(0, "row", "get", "Item", "--key", literal).GetProperty("id").GetString());
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            book.Worksheet("Data").Cell("B2").Clear(XLClearOptions.Contents);
+            book.Save();
+        }
+        var before = Snapshot();
+        string[] repair = ["row", "repair", "Item", "--location", "Data!B2", "--value", literal];
+        Assert.Equal("CONFLICT", Invoke(3, [..repair, "--expect", "@missing.txt"]).GetProperty("code").GetString());
+        var preview = Invoke(0, [..repair, "--expect", "", "--dry-run"]);
+        Assert.Equal(literal, preview.GetProperty("changes")[0].GetProperty("after").GetString());
+        Unchanged(before);
+        Invoke(0, [..repair, "--expect", "", "--if-match", preview.GetProperty("revision").GetString()!]);
+        Assert.Equal(literal, ws.Get("Item", literal).Values["name"]);
+    }
+
+    [Fact]
     public void MultipleErrorsRequireAValidFinalCandidateAndOneBackup()
     {
         var ws = Seed();
