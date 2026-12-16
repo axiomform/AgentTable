@@ -227,7 +227,7 @@ public sealed class CliApp
             }),
             extra = diff.Extra.Select(f => new
             {
-                f.Name, before = f.Before == null ? null : Signature(f.Before), f.Reserved
+                f.Name, before = f.Before == null ? null : Signature(f.Before), f.Reserved, f.RemovedSlot
             }),
             changed = diff.Changed.Select(f => new
             {

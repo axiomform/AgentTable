@@ -32,6 +32,8 @@ public readonly record struct PathPart(string Name, int? Index)
     }
 }
 
+public enum ColumnRemoval { Blocked, Reserved, ArraySlot }
+
 // Signatures describe the last confirmed physical column. XML alone determines the current data type.
 public sealed record ColumnBinding(string Name, string NumberPath, string TypePath, bool IsKey)
 {
@@ -67,8 +69,36 @@ public sealed record ColumnBinding(string Name, string NumberPath, string TypePa
 
     public string Signature => $"{NumberPath}:{TypePath}:{IsKey}";
 
-    // A removed slot is not a deleted protocol field. A removed member must be reserved in its owner.
-    public bool CanDrop(TableSchema table)
+    // Repeated uses of a type must agree even if each individual signature is well-formed.
+    public static void ValidateSet(IEnumerable<ColumnBinding> bindings)
+    {
+        Dictionary<(string Scope, string Name), (string Number, string Type, bool Array)> members = [];
+        Dictionary<(string Scope, string Number), string> owners = [];
+        Dictionary<string, bool> structures = [];
+        foreach (var binding in bindings)
+        {
+            var names = binding.Name.Split('.');
+            var numbers = binding.NumberPath.Split('.');
+            var types = binding.TypePath.Split('.');
+            for (int i = 0; i < names.Length; i++)
+            {
+                var scope = i == 0 ? "" : types[i - 1];
+                var member = PathPart.Parse(names[i]);
+                var number = PathPart.Parse(numbers[i]).Name;
+                var signature = (number, types[i], member.Index.HasValue);
+                var structure = i < names.Length - 1;
+                if (members.TryGetValue((scope, member.Name), out var previous) && previous != signature ||
+                    owners.TryGetValue((scope, number), out var owner) && owner != member.Name ||
+                    structures.TryGetValue(types[i], out var kind) && kind != structure)
+                    throw new TableError("BINDING", $"Inconsistent field signature for {binding.Name}", field: binding.Name);
+                members[(scope, member.Name)] = signature;
+                owners[(scope, number)] = member.Name;
+                structures[types[i]] = structure;
+            }
+        }
+    }
+
+    public ColumnRemoval Removal(TableSchema table)
     {
         var fields = table.Fields;
         var reserved = table.Reserved;
@@ -80,12 +110,12 @@ public sealed record ColumnBinding(string Name, string NumberPath, string TypePa
             var no = int.Parse(number.Name, CultureInfo.InvariantCulture);
             var name = PathPart.Parse(names[i]).Name;
             var field = fields.FirstOrDefault(f => f.No == no);
-            if (field == null) return reserved.Contains(new Reserved(no, name));
-            if (number.Index != null && field.Type is ArrayFieldType && number.Index >= field.MaxItems) return true;
-            if (field.ElementType is not StructSchema structure) return false;
+            if (field == null) return reserved.Contains(new Reserved(no, name)) ? ColumnRemoval.Reserved : ColumnRemoval.Blocked;
+            if (field.Layout != ArrayLayout.Sheet && number.Index >= field.MaxItems) return ColumnRemoval.ArraySlot;
+            if (field.ElementType is not StructSchema structure) return ColumnRemoval.Blocked;
             fields = structure.Fields;
             reserved = structure.Reserved;
         }
-        return false;
+        return ColumnRemoval.Blocked;
     }
 }

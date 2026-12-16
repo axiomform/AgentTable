@@ -48,6 +48,10 @@ public sealed record EnumValue(int No, string Name, string? Comment);
 public sealed record EnumSchema(string Name, IReadOnlyList<EnumValue> Values, IReadOnlyList<Reserved> Reserved,
     string? Comment, bool Shared) : NamedType(Name, Reserved, Comment, Shared)
 {
+    private readonly HashSet<string> symbols = Values.Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
+
+    public bool Contains(string symbol) => symbols.Contains(symbol);
+
     public void Validate()
     {
         if (Values.Count == 0 || Values[0].No != 0)

@@ -33,7 +33,7 @@ public static class Scalars
         const NumberStyles real = integer | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
         if (field.Type is EnumSchema enumeration)
         {
-            if (enumeration.Values.Any(v => v.Name == text)) return text;
+            if (enumeration.Contains(text)) return text;
             throw new TableError("ENUM_VALUE", $"'{text}' is not a declared {enumeration.Name} value", field: field.Name);
         }
         return field.Scalar switch

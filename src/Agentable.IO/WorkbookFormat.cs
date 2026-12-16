@@ -67,6 +67,7 @@ internal static class WorkbookFormat
             throw new TableError("BINDING", "The headers have changed since the last sync. Restore the original headers before migrating explicitly");
         if (signatures.Count != 0 && signatures.Values.Count(b => b.IsKey) != 1)
             throw new TableError("BINDING", "Workbook signatures must identify exactly one primary key");
+        ColumnBinding.ValidateSet(signatures.Values);
         CheckEnums(book, schema, signatures.Values);
         return new(headers.ToArray(), signatures);
     }

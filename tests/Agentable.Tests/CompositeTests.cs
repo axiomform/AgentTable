@@ -223,6 +223,9 @@ public sealed class CompositeTests : TestWorkspace
         var before = Snapshot();
         Assert.Equal(["rewards[1].item_id", "rewards[1].count", "rewards[1].rarity"],
             ws.Diff("Item").Extra.Select(e => e.Name));
+        var extra = Run("xlsx", "diff", "Item")[0].GetProperty("diff").GetProperty("extra");
+        Assert.False(extra[0].GetProperty("reserved").GetBoolean());
+        Assert.True(extra[0].GetProperty("removedSlot").GetBoolean());
         foreach (bool preview in new[] { true, false })
             Error("MIGRATION", () => ws.Sync("Item", new() { Drop = ["rewards[1].item_id"] }, preview));
         var trim = new Migration { Drop = ["rewards[1]"] };
@@ -306,6 +309,58 @@ public sealed class CompositeTests : TestWorkspace
         Unchanged(before);
         ws.Sync("Item", promote, false);
         Assert.Equal(100L, Assert.Single(Assert.IsType<object[]>(ws.Get("Item", "1").Values["price"])));
+    }
+
+    [Fact]
+    public void TrackedStructMembersCannotDisagreeAcrossOccurrences()
+    {
+        var ws = Create();
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            const string key = "Agentable.v1.rewards[1].count";
+            book.CustomProperties.Delete(key);
+            book.CustomProperties.Add(key, "4[1].8:+ItemStack.int:False");
+            book.Save();
+        }
+        var before = Snapshot();
+        Error("BINDING", () => ws.Diff("Item"));
+        Error("BINDING", () => ws.Sync("Item", new() { Refresh = true }, false));
+        Unchanged(before);
+    }
+
+    [Fact]
+    public void LongDetailArraysAndEnumCatalogsSurviveIndexedUpdatesAndGeneration()
+    {
+        var declarations = Enumerable.Range(0, 500).Select(n => $"<value no='{n}' name='TIER{n}'/>");
+        File.WriteAllText(Path.Combine(Root, "Quality.enum.xml"), $"<enum name='Quality'>{string.Join("", declarations)}</enum>");
+        var field = new string('f', 100);
+        var member = new string('m', 100);
+        var nested = new string('n', 100);
+        File.WriteAllText(Xml, $"""
+            <table name="Item" index="id">
+              <struct name="Outer"><field no="1" name="{member}" type="Inner"/></struct>
+              <struct name="Inner"><field no="1" name="{nested}" type="Quality" default="TIER499"/></struct>
+              <field no="1" name="id" type="int"/>
+              <field no="2" name="tiers" type="Quality[]" layout="sheet"/>
+              <field no="3" name="amounts" type="int[]" layout="sheet"/>
+              <field no="4" name="{field}" type="Outer"/>
+            </table>
+            """);
+        Run("xlsx", "create", "Item");
+        var tiers = JsonSerializer.Serialize(Enumerable.Range(0, 500).Select(n => $"TIER{n}"));
+        var amounts = JsonSerializer.Serialize(Enumerable.Range(1, 4000));
+        Run("row", "add", "Item", "--set", "id=10", "--set", $"tiers={tiers}", "--set", $"amounts={amounts}");
+        Run("row", "update", "Item", "--key", "10", "--set", "amounts[3123]=5555");
+        var result = Run("row", "list", "Item", "--where", "tiers[499]=TIER499")[0];
+        Assert.Equal(4000, result.GetProperty("amounts").GetArrayLength());
+        Assert.Equal(5555, result.GetProperty("amounts")[3123].GetInt32());
+        Assert.Equal(4000, result.GetProperty("amounts")[3999].GetInt32());
+        var output = Path.Combine(Root, "Generated");
+        Run("generate", "--proto-out", output, "--json-out", output);
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "Item.json")));
+        var record = json.RootElement.GetProperty("rows")[0];
+        Assert.Equal("QUALITY_TIER499", record.GetProperty("tiers")[499].GetString());
+        Assert.Equal("QUALITY_TIER499", record.GetProperty(field).GetProperty(member).GetProperty(nested).GetString());
     }
 
     [Fact]

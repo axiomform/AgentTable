@@ -23,7 +23,7 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
         var extra = Headers.Except(names).Select(name =>
         {
             var old = Bindings.GetValueOrDefault(name);
-            return new ExtraColumn(name, old, old?.CanDrop(table));
+            return new ExtraColumn(name, old, old?.Removal(table));
         }).ToArray();
         var changed = table.Columns.Where(f => Bindings.TryGetValue(f.Name, out var previous)
             && previous != f.Binding)
@@ -70,7 +70,7 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
             {
                 dropped.Add(from);
                 var old = Bindings[from];
-                if (!old.CanDrop(table))
+                if (old.Removal(table) == ColumnRemoval.Blocked)
                     throw Conflict($"To drop {from}, reserve its original number {old.NumberPath} and name together in XML. " +
                         "Use --rename to keep the field and its data");
                 if (old.IsKey) rekey = true;
@@ -131,7 +131,11 @@ public sealed record MigrationImpact(int RowCount, string[] BeforeOrder, string[
     IReadOnlyDictionary<string, long>? RelocatedElements = null);
 public sealed record MigrationResult(MigrationPlan Plan, MigrationImpact Impact, string? Backup);
 
-public sealed record ExtraColumn(string Name, ColumnBinding? Before, bool? Reserved);
+public sealed record ExtraColumn(string Name, ColumnBinding? Before, ColumnRemoval? Removal)
+{
+    public bool? Reserved => Removal == null ? null : Removal == ColumnRemoval.Reserved;
+    public bool? RemovedSlot => Removal == null ? null : Removal == ColumnRemoval.ArraySlot;
+}
 public sealed record SignatureChange(ColumnBinding Before, ColumnBinding After);
 public sealed record LayoutDiff(ColumnSchema[] Missing, ExtraColumn[] Extra, SignatureChange[] Changed,
     string[] BeforeOrder, string[] AfterOrder, string? BeforeKey, string AfterKey, bool Tracked)
