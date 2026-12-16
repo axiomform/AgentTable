@@ -30,14 +30,30 @@ foreach (var scenario in scenarios.Where(s => selected == "all" || selected == s
         var path = Path.Combine(workspace, "Table1.xlsx");
         var originalHash = Hash(path);
         var key = scenario.Rows / 2;
+        var operations = Enumerable.Range(1, 100).Select(id => new { op = "update", key = id, set = new { v1 = -id } });
+        File.WriteAllText(Path.Combine(root.FullName, "changes.json"), JsonSerializer.Serialize(new { operations }));
         for (var run = 1; run <= repeats; run++)
         {
             VerifyRows(Measure("validate", run, ["validate"]));
             VerifyRows(Measure("generate", run, ["generate", "--proto-out", "protocol", "--json-out", "data"]));
             var update = Measure("update", run, ["row", "update", "Table1", "--key", key.ToString(), "--set", "v1=-1"]);
-            var backup = update.GetProperty("backup").GetString()!;
-            if (update.GetProperty("key").GetInt32() != key || Hash(backup) != originalHash || Hash(path) == originalHash)
-                throw new InvalidDataException("The row update or backup did not match the input.");
+            if (update.GetProperty("key").GetInt32() != key || update.GetProperty("after").GetProperty("v1").GetInt32() != -1)
+                throw new InvalidDataException("Unexpected single-row change.");
+            Restore(update);
+            var batch = Measure("apply100", run, ["row", "apply", "Table1", "--file", "changes.json"]);
+            var changes = batch.GetProperty("changes");
+            if (changes.GetArrayLength() != 100 || changes.EnumerateArray().Where((change, i) =>
+                    change.GetProperty("key").GetInt32() != i + 1 ||
+                    change.GetProperty("after").GetProperty("v1").GetInt32() != -(i + 1)).Any())
+                throw new InvalidDataException("Unexpected batch changes.");
+            Restore(batch);
+        }
+
+        void Restore(JsonElement result)
+        {
+            var backup = result.GetProperty("backup").GetString()!;
+            if (Hash(backup) != originalHash || Hash(path) == originalHash)
+                throw new InvalidDataException("The workbook or backup did not match the expected hashes.");
             File.Copy(backup, path, overwrite: true);
         }
 
