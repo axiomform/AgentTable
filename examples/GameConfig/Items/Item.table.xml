@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<table name="Item" index="id" comment="道具配置表">
+  <field no="1" name="id" type="int" min="1" comment="道具 ID" />
+  <field no="2" name="name" type="string" unique="true" maxLength="64" comment="道具名称" />
+  <field no="3" name="description" type="string" default="" comment="道具描述" />
+  <field no="4" name="quality" type="int" min="1" max="5" comment="品质" />
+  <field no="5" name="max_stack" type="int" min="1" default="1" comment="最大堆叠数量" />
+  <field no="6" name="sell_price" type="long" min="0" default="0" comment="出售价格" />
+  <field no="7" name="tradable" type="bool" default="false" comment="允许交易" />
+</table>

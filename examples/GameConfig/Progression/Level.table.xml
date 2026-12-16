@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<table name="Level" index="level" comment="等级成长">
+  <field no="1" name="level" type="uint" min="1" comment="等级" />
+  <field no="2" name="total_exp" type="ulong" comment="升级所需累计经验" />
+  <reserved no="3" name="legacy_rate" />
+  <field no="4" name="bonus_rate" type="float" min="0" default="1" comment="奖励倍率" />
+  <field no="5" name="coefficient" type="double" default="1" comment="成长系数" />
+</table>
