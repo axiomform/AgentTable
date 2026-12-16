@@ -19,6 +19,10 @@ public sealed record Field(int No, string Name, ScalarType Type, string? Comment
 {
     public string TypeName => Type.ToString().ToLowerInvariant();
     public string JsonName => Regex.Replace(Name, "_([a-z])", m => m.Groups[1].Value.ToUpperInvariant());
+
+    public static bool IsValidNumber(int number) => number is >= 1 and <= 536870911 and not (>= 19000 and <= 19999);
+    public static bool IsKeyType(ScalarType type) =>
+        type is ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong or ScalarType.String;
 }
 
 public sealed record Reserved(int No, string Name);
@@ -42,14 +46,13 @@ public sealed record TableSchema(string Name, string Index, IReadOnlyList<Field>
         foreach (var (no, name) in Fields.Select(f => (f.No, f.Name))
                      .Concat(Reserved.Select(r => (r.No, r.Name))))
         {
-            if (no is < 1 or > 536870911 or (>= 19000 and <= 19999) || !numbers.Add(no))
+            if (!Field.IsValidNumber(no) || !numbers.Add(no))
                 throw new TableError("FIELD_NUMBER", $"Field number {no} is invalid, duplicated, or reserved", field: name);
             Names.CheckField(name);
             if (!names.Add(name))
                 throw new TableError("FIELD_NAME", $"Duplicate or reserved field name '{name}'", field: name);
         }
-        if (Key.Type is not (ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong or ScalarType.String)
-            || Key.Default != null)
+        if (!Field.IsKeyType(Key.Type) || Key.Default != null)
             throw new TableError("INVALID_INDEX", "The primary key must be an integer or string field without a default value", field: Index);
 
         foreach (var field in Fields)

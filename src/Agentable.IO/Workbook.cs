@@ -59,8 +59,9 @@ public sealed class Workbook : IDisposable
         var diff = Layout.Compare(schema);
         if (diff.NeedsSync)
             throw new TableError("SYNC_REQUIRED", $"Run 'xlsx diff {schema.Name}' and specify the migration explicitly. " +
-                $"Missing columns [{string.Join(",", diff.Missing)}], extra columns [{string.Join(",", diff.Extra)}], " +
-                $"changed signatures [{string.Join(",", diff.Changed)}]", path);
+                $"Missing columns [{string.Join(",", diff.Missing.Select(f => f.Name))}], " +
+                $"extra columns [{string.Join(",", diff.Extra.Select(f => f.Name))}], " +
+                $"changed signatures [{string.Join(",", diff.Changed.Select(f => f.Before.Name))}]", path);
 
         var columns = ColumnMap();
         var unique = schema.Fields.Where(f => f.Unique || f.Name == schema.Index)

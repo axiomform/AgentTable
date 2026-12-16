@@ -25,10 +25,18 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
     public LayoutDiff Compare(TableSchema table)
     {
         var names = table.Fields.Select(f => f.Name).ToArray();
+        var missing = table.Fields.ExceptBy(Headers, f => f.Name).ToArray();
+        var reserved = table.Reserved.ToHashSet();
+        var extra = Headers.Except(names).Select(name =>
+        {
+            var old = Bindings.GetValueOrDefault(name);
+            return new ExtraColumn(name, old, old == null ? null : reserved.Contains(new Reserved(old.No, name)));
+        }).ToArray();
         var changed = table.Fields.Where(f => Bindings.TryGetValue(f.Name, out var previous)
-            && previous != ColumnBinding.From(table, f)).Select(f => f.Name).ToArray();
-        return new(names.Except(Headers).ToArray(), Headers.Except(names).ToArray(),
-            changed, !Headers.SequenceEqual(names), Bindings.Count > 0);
+            && previous != ColumnBinding.From(table, f))
+            .Select(f => new SignatureChange(Bindings[f.Name], ColumnBinding.From(table, f))).ToArray();
+        return new(missing, extra, changed, Headers, names,
+            Bindings.Values.SingleOrDefault(b => b.IsKey)?.Name, table.Index, Bindings.Count > 0);
     }
 
     public MigrationPlan Plan(TableSchema table, Migration request)
@@ -103,7 +111,11 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
 public sealed record MigrationPlan(string[] Order, IReadOnlyDictionary<string, string> SourceByTarget, Migration Operations);
 public sealed record MigrationResult(MigrationPlan Plan, string? Backup);
 
-public sealed record LayoutDiff(string[] Missing, string[] Extra, string[] Changed, bool OrderDiffers, bool Tracked)
+public sealed record ExtraColumn(string Name, ColumnBinding? Before, bool? Reserved);
+public sealed record SignatureChange(ColumnBinding Before, ColumnBinding After);
+public sealed record LayoutDiff(Field[] Missing, ExtraColumn[] Extra, SignatureChange[] Changed,
+    string[] BeforeOrder, string[] AfterOrder, string? BeforeKey, string AfterKey, bool Tracked)
 {
+    public bool OrderDiffers => !BeforeOrder.SequenceEqual(AfterOrder);
     public bool NeedsSync => Missing.Length + Extra.Length + Changed.Length > 0;
 }

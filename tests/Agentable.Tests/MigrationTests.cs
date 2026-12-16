@@ -173,7 +173,9 @@ public sealed class MigrationTests : TestWorkspace
         var original = File.ReadAllBytes(Xlsx);
         var ws = Replace("name=\"price\" type=\"int\"", "name=\"sell_price\" type=\"long\"");
         Error("SYNC_REQUIRED", () => ws.LoadAll());
-        Assert.Equal(["price"], ws.Diff("Item").Extra);
+        var extra = Assert.Single(ws.Diff("Item").Extra);
+        Assert.Equal("price", extra.Name);
+        Assert.False(extra.Reserved);
         Error("MIGRATION", () => ws.Sync("Item", new(), false));
         Error("MIGRATION", () => ws.Sync("Item", new() { Add = ["sell_price"], Drop = ["price"] }, false));
         var rename = new Migration { Rename = new() { ["price"] = "sell_price" } };
@@ -231,13 +233,52 @@ public sealed class MigrationTests : TestWorkspace
     {
         Seed();
         var ws = Replace("name=\"price\" type=\"int\"", "name=\"price\" type=\"long\"");
-        Assert.Equal(["price"], ws.Diff("Item").Changed);
+        var change = Assert.Single(ws.Diff("Item").Changed);
+        Assert.Equal(new ColumnBinding("price", 3, ScalarType.Int, false), change.Before);
+        Assert.Equal(new ColumnBinding("price", 3, ScalarType.Long, false), change.After);
         Error("SYNC_REQUIRED", () => ws.LoadAll());
         Error("MIGRATION", () => ws.Sync("Item", new() { Refresh = true }, false));
         ws.Sync("Item", new() { Convert = ["price"] }, false);
         Assert.Equal(100L, ws.Get("Item", "1").Values["price"]);
         ws = Replace("no=\"3\"", "no=\"8\"");
         Error("MIGRATION", () => ws.Sync("Item", new() { Refresh = true }, false));
+    }
+
+    [Fact]
+    public void UntrackedColumnsHaveNoInventedSignatures()
+    {
+        var ws = new Workspace(Root);
+        ws.CreateSchema("Item", ".", "id", []);
+        using (var book = new XLWorkbook())
+        {
+            book.AddWorksheet("Data").Cell("A1").Value = "other";
+            book.SaveAs(Xlsx);
+        }
+        var diff = ws.Diff("Item");
+        Assert.False(diff.Tracked);
+        Assert.Null(diff.BeforeKey);
+        var extra = Assert.Single(diff.Extra);
+        Assert.Null(extra.Before);
+        Assert.Null(extra.Reserved);
+        RejectMigration(ws, new() { Adopt = true }, "MIGRATION");
+    }
+
+    [Theory]
+    [InlineData("1:string:False")]
+    [InlineData("19000:string:False")]
+    [InlineData("2:string:True")]
+    [InlineData("2:bool:True")]
+    public void RejectUnreliableSignatures(string signature)
+    {
+        var ws = Seed();
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            book.CustomProperties.Delete("Agentable.v1.name");
+            book.CustomProperties.Add("Agentable.v1.name", signature);
+            book.Save();
+        }
+        Error("BINDING", () => ws.Diff("Item"));
+        RejectMigration(ws, new() { Refresh = true }, "BINDING");
     }
 
     [Fact]

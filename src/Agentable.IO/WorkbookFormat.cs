@@ -25,17 +25,22 @@ internal static class WorkbookFormat
         }
 
         Dictionary<string, ColumnBinding> signatures = [];
+        HashSet<int> numbers = [];
         foreach (var property in book.CustomProperties.Where(p => p.Name.StartsWith(Prefix, StringComparison.Ordinal)))
         {
             var name = property.Name[Prefix.Length..];
             var parts = property.Value.ToString()!.Split(':');
-            if (parts.Length != 3 || !int.TryParse(parts[0], CultureInfo.InvariantCulture, out var no)
-                || !bool.TryParse(parts[2], out var key))
+            if (parts.Length != 3 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var no)
+                || !Field.IsValidNumber(no) || !numbers.Add(no) || !bool.TryParse(parts[2], out var key))
                 throw new TableError("BINDING", $"Invalid field signature for {name}");
-            signatures.Add(name, new(name, no, Scalars.TypeOf(parts[1]), key));
+            var type = Scalars.TypeOf(parts[1]);
+            if ((key && !Field.IsKeyType(type)) || !signatures.TryAdd(name, new(name, no, type, key)))
+                throw new TableError("BINDING", $"Invalid field signature for {name}");
         }
         if (signatures.Count != 0 && !names.SetEquals(signatures.Keys))
             throw new TableError("BINDING", "The headers have changed since the last sync. Restore the original headers before migrating explicitly");
+        if (signatures.Count != 0 && signatures.Values.Count(b => b.IsKey) != 1)
+            throw new TableError("BINDING", "Workbook signatures must identify exactly one primary key");
         return new(headers.ToArray(), signatures);
     }
 

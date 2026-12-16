@@ -165,6 +165,30 @@ public sealed class CliApp
         Bind(group, new("validate", "Validate XML schemas only"), (ws, _) => new { tables = ws.Tables.Count });
     }
 
+    private static object DescribeDiff(LayoutDiff diff)
+    {
+        static object Signature(ColumnBinding binding) =>
+            new { binding.No, type = binding.Type.ToString().ToLowerInvariant(), binding.IsKey };
+
+        return new
+        {
+            diff.Tracked, diff.NeedsSync, diff.OrderDiffers,
+            diff.BeforeOrder, diff.AfterOrder, diff.BeforeKey, diff.AfterKey,
+            missing = diff.Missing.Select(f => new
+            {
+                f.Name, f.No, type = f.TypeName, isKey = f.Name == diff.AfterKey, hasDefault = f.Default != null
+            }),
+            extra = diff.Extra.Select(f => new
+            {
+                f.Name, before = f.Before == null ? null : Signature(f.Before), f.Reserved
+            }),
+            changed = diff.Changed.Select(f => new
+            {
+                f.Before.Name, before = Signature(f.Before), after = Signature(f.After)
+            })
+        };
+    }
+
     private void RegisterWorkbooks()
     {
         var group = new Command("xlsx", "Manage the Data worksheet");
@@ -182,7 +206,7 @@ public sealed class CliApp
             Selection(ws, p).Where(t => !p.GetValue(all) || !File.Exists(t.Xlsx))
                 .Select(t => ws.CreateWorkbook(t.Schema.Name)).ToArray());
         Bind(group, new("diff", "Show column differences and changes to field signatures") { name, all }, (ws, p) =>
-            Selection(ws, p).Select(t => new { t.Schema.Name, diff = ws.Diff(t.Schema.Name) }).ToArray());
+            Selection(ws, p).Select(t => new { t.Schema.Name, diff = DescribeDiff(ws.Diff(t.Schema.Name)) }).ToArray());
 
         var target = new Argument<string>("table");
         var add = Many("--add", "Name of the column to add");

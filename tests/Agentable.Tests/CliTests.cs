@@ -87,6 +87,56 @@ public sealed class CliTests : TestWorkspace
     }
 
     [Fact]
+    public void DiffDescribesBothLayoutsWithoutInferringRenames()
+    {
+        Seed();
+        var original = File.ReadAllBytes(Xlsx);
+        File.WriteAllText(Xml, """
+            <table name="Item" index="name">
+              <field no="2" name="name" type="string"/>
+              <field no="1" name="id" type="int"/>
+              <field no="3" name="sell_price" type="long"/>
+              <reserved no="4" name="can_sell"/>
+              <field no="5" name="kind" type="string" default=""/>
+            </table>
+            """);
+        var diff = Invoke(0, "xlsx", "diff", "--all")[0].GetProperty("diff");
+        Assert.True(diff.GetProperty("tracked").GetBoolean());
+        Assert.Equal("id", diff.GetProperty("beforeKey").GetString());
+        Assert.Equal("name", diff.GetProperty("afterKey").GetString());
+        Assert.Equal(["id", "name", "price", "can_sell"], diff.GetProperty("beforeOrder").Deserialize<string[]>()!);
+        Assert.Equal(["name", "id", "sell_price", "kind"], diff.GetProperty("afterOrder").Deserialize<string[]>()!);
+        var extra = diff.GetProperty("extra");
+        Assert.Equal("price", extra[0].GetProperty("name").GetString());
+        Assert.Equal(3, extra[0].GetProperty("before").GetProperty("no").GetInt32());
+        Assert.False(extra[0].GetProperty("reserved").GetBoolean());
+        Assert.True(extra[1].GetProperty("reserved").GetBoolean());
+        var missing = diff.GetProperty("missing");
+        Assert.Equal("sell_price", missing[0].GetProperty("name").GetString());
+        Assert.False(missing[0].GetProperty("hasDefault").GetBoolean());
+        Assert.True(missing[1].GetProperty("hasDefault").GetBoolean());
+        var key = diff.GetProperty("changed")[0];
+        Assert.Equal("name", key.GetProperty("name").GetString());
+        Assert.False(key.GetProperty("before").GetProperty("isKey").GetBoolean());
+        Assert.True(key.GetProperty("after").GetProperty("isKey").GetBoolean());
+        Assert.Equal(original, File.ReadAllBytes(Xlsx));
+    }
+
+    [Fact]
+    public void DiffShowsIllegalRenumberingAndTypeChanges()
+    {
+        Seed();
+        Replace("no=\"3\" name=\"price\" type=\"int\"", "no=\"7\" name=\"price\" type=\"ulong\"");
+        var diff = Invoke(0, "xlsx", "diff", "Item")[0].GetProperty("diff");
+        var change = Assert.Single(diff.GetProperty("changed").EnumerateArray());
+        Assert.Equal("int", change.GetProperty("before").GetProperty("type").GetString());
+        Assert.Equal("ulong", change.GetProperty("after").GetProperty("type").GetString());
+        Assert.Equal(3, change.GetProperty("before").GetProperty("no").GetInt32());
+        Assert.Equal(7, change.GetProperty("after").GetProperty("no").GetInt32());
+        Assert.False(diff.GetProperty("orderDiffers").GetBoolean());
+    }
+
+    [Fact]
     public void MigrationsAreExplicitAndReadOnlyOnFailure()
     {
         Seed();
