@@ -114,8 +114,8 @@ public sealed class CliTests : CliWorkspace
         Invoke(0, "row", "add", "Item", "--set", "id=12", "--set", "name=Café voucher A=2", "--set", "sell_price=100");
         Assert.Equal("Café voucher A=2", Invoke(0, "row", "get", "Item", "--key", "12").GetProperty("name").GetString());
         Invoke(0, "row", "update", "Item", "--key", "12", "--set", "sell_price=999");
-        Assert.Equal(1, Invoke(0, "row", "list", "Item", "--where", "sell_price=999", "--limit", "1").GetArrayLength());
-        Assert.Equal(0, Invoke(0, "row", "list", "Item", "--where", "sell_price=100").GetArrayLength());
+        Assert.Equal(1, Invoke(0, "row", "list", "Item", "--where", "sell_price=999", "--limit", "1").GetProperty("rows").GetArrayLength());
+        Assert.Equal(0, Invoke(0, "row", "list", "Item", "--where", "sell_price=100").GetProperty("rows").GetArrayLength());
         Invoke(0, "validate");
         string proto = Path.Combine(Root, "SDK with space");
         string data = Path.Combine(Root, "Café data");

@@ -67,7 +67,7 @@ public sealed partial class Workbook
                 if (position >= edits.Elements.Count) target.Range(row, 1, row, width).Clear(XLClearOptions.Contents);
     }
 
-    private sealed record DetailRow(int SourceRow, object? Value);
+    private sealed record DetailRow(int SourceRow, object? Value, IReadOnlyList<string>? Defaulted);
 
     private IEnumerable<DataRow> JoinDetails(IEnumerable<DataRow> data, ValueAssembler main,
         IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors)
@@ -75,10 +75,11 @@ public sealed partial class Workbook
         var rows = data.ToArray();
         var columns = ColumnMap();
         var arrays = new Dictionary<string, Dictionary<object, object[]>>();
+        Dictionary<object, List<string>>? defaults = main.TrackDefaults ? [] : null;
         foreach (var (name, detail) in schema.Details)
         {
             if (errors?.Full == true) yield break;
-            var values = ReadDetailRows(detail, rows, main, columns, origins, errors);
+            var values = ReadDetailRows(detail, rows, main, columns, origins, errors, defaults);
             arrays.Add(name, values);
         }
         if (errors?.Full == true) yield break;
@@ -89,17 +90,21 @@ public sealed partial class Workbook
             foreach (var field in schema.Fields)
                 values[field.Name] = arrays.TryGetValue(field.Name, out var byKey)
                     ? byKey.GetValueOrDefault(owner, []) : row.Values[field.Name];
-            yield return new(row.SourceRow, values);
+            var paths = row.Defaulted;
+            if (defaults != null && defaults.TryGetValue(owner, out var extra))
+                paths = paths == null ? extra : [.. paths, .. extra];
+            yield return new(row.SourceRow, values, paths);
         }
     }
 
     private Dictionary<object, object[]> ReadDetailRows(DetailSchema detail, DataRow[] rows, ValueAssembler main,
-        Dictionary<string, int> columns, IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors)
+        Dictionary<string, int> columns, IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors,
+        Dictionary<object, List<string>>? defaults)
     {
         var name = detail.Field.Name;
         var sourceSheet = book.Worksheet(name);
         var originalName = SourceSheet(name, origins);
-        var assembler = new ValueAssembler(detail.Layout);
+        var assembler = new ValueAssembler(detail.Layout, main.TrackDefaults);
         var inputs = new CellInput[detail.Columns.Count];
         var physical = detail.Columns.Select(c => columns[c.Name]).ToArray();
         Dictionary<object, SortedDictionary<int, DetailRow>> grouped = [];
@@ -117,7 +122,7 @@ public sealed partial class Workbook
             if (errors?.Full == true) return [];
             if (owner == null || position == null) continue;
             if (!grouped.TryGetValue(owner, out var items)) grouped[owner] = items = [];
-            if (!items.TryAdd(position.Value, new(row, result?.Values[name])))
+            if (!items.TryAdd(position.Value, new(row, result?.Values[name], result?.Defaulted)))
                 Error("DUPLICATE_POSITION", $"Position {position} for '{owner}' already appears on row {items[position.Value].SourceRow}", row, 2);
             if (errors?.Full == true) return [];
         }
@@ -143,6 +148,11 @@ public sealed partial class Workbook
                     if (errors?.Full == true) return [];
                 }
                 next = position + 1;
+                if (defaults != null && item.Defaulted != null)
+                {
+                    if (!defaults.TryGetValue(key, out var paths)) defaults.Add(key, paths = []);
+                    foreach (var member in item.Defaulted) paths.Add(member.Insert(name.Length, $"[{position}]"));
+                }
             }
             arrays[key] = items.Values.Where(i => i.Value != null).Select(i => i.Value!).ToArray();
         }

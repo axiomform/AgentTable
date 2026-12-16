@@ -6,12 +6,13 @@ public readonly record struct CellInput(string? Text, TableError? Error = null)
 }
 
 // One assembler per worksheet. Positions refer to schema order and are mapped back to source cells by IO.
-public sealed class ValueAssembler(WorkbookLayout layout)
+public sealed class ValueAssembler(WorkbookLayout layout, bool trackDefaults = false)
 {
     private readonly Dictionary<string, Dictionary<object, int>> unique = layout.Columns
         .Where(c => c.Binding.IsKey || c.Field.Unique).ToDictionary(c => c.Name, _ => new Dictionary<object, int>());
 
     public long DefaultedCells { get; private set; }
+    public bool TrackDefaults { get; } = trackDefaults;
     public bool HasKey(string key, object value) => unique[key].ContainsKey(value);
     public void IncludeDefaults(ValueAssembler detail) => DefaultedCells += detail.DefaultedCells;
 
@@ -19,8 +20,9 @@ public sealed class ValueAssembler(WorkbookLayout layout)
     {
         var valid = true;
         var stop = false;
+        List<string>? defaults = null;
         var values = ReadMembers(layout.Roots);
-        return valid ? new DataRow(row, values) : null;
+        return valid ? new DataRow(row, values, defaults) : null;
 
         void Reject(int position, TableError error)
         {
@@ -72,7 +74,11 @@ public sealed class ValueAssembler(WorkbookLayout layout)
             try
             {
                 var value = Scalars.Read(column.Field, cell.Text);
-                if (cell.Empty) DefaultedCells++;
+                if (cell.Empty)
+                {
+                    DefaultedCells++;
+                    if (TrackDefaults) (defaults ??= []).Add(node.Path);
+                }
                 if (column.Binding.IsKey && value is string key && string.IsNullOrWhiteSpace(key))
                     throw new TableError("REQUIRED", "The primary key cannot be blank");
                 if (unique.TryGetValue(column.Name, out var seen) && !seen.TryAdd(value, row))

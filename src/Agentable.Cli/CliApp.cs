@@ -165,7 +165,7 @@ public sealed class CliApp
 
     private static Option<string> IfMatch() => new("--if-match")
     {
-        Description = "Require the input workbook and schema revision from a previous preview"
+        Description = "Require the input workbook and schema revision from a query or preview"
     };
 
     private static Option<string[]> Many(string flag, string help, bool required = false) =>
@@ -315,6 +315,9 @@ public sealed class CliApp
         var key = Required("--key", "Primary key value");
         var set = Many("--set", "Set path=value. Use JSON for a whole struct or array", true);
         var where = Many("--where", "Match a scalar or enum path=value exactly. All conditions must match");
+        var select = Many("--select", "Return only these comma-separated field paths");
+        var source = new Option<bool>("--with-source") { Description = "Include Data row numbers and paths using XML defaults" };
+        var offset = new Option<int>("--offset") { Description = "Skip this many matching rows in workbook order" };
         var limit = new Option<int>("--limit") { Description = "Maximum number of rows to return", DefaultValueFactory = _ => 100 };
         var preview = new Option<bool>("--dry-run") { Description = "Verify all changes and preview the result without writing" };
         var ifMatch = IfMatch();
@@ -322,10 +325,22 @@ public sealed class CliApp
         var stdin = new Option<bool>("--stdin") { Description = "Read the JSON batch from standard input" };
         Bind(group, new("add", "Add a row") { name, set, preview, ifMatch },
             (ws, p) => Single(ws.Add(p.GetValue(name)!, Pairs(p, set), p.GetValue(preview), p.GetValue(ifMatch))));
-        Bind(group, new("get", "Get a row by primary key") { name, key },
-            (ws, p) => ws.Get(p.GetValue(name)!, p.GetValue(key)!).Values);
-        Bind(group, new("list", "List matching rows") { name, where, limit },
-            (ws, p) => ws.Query(p.GetValue(name)!, Pairs(p, where), p.GetValue(limit)).Select(r => r.Values));
+        Bind(group, new("get", "Get a row by primary key") { name, key, select, source, ifMatch }, (ws, p) =>
+        {
+            var table = ws.Find(p.GetValue(name)!).Schema;
+            var project = Projection(table, p.GetValue(select), p.GetValue(source));
+            return project(ws.Get(table.Name, p.GetValue(key)!, p.GetValue(source), p.GetValue(ifMatch)));
+        });
+        Bind(group, new("list", "Page through matching rows") { name, where, limit, offset, select, source, ifMatch }, (ws, p) =>
+        {
+            var table = ws.Find(p.GetValue(name)!).Schema;
+            var project = Projection(table, p.GetValue(select), p.GetValue(source));
+            var page = ws.Query(table.Name, Pairs(p, where), p.GetValue(limit), p.GetValue(offset),
+                p.GetValue(source), p.GetValue(ifMatch));
+            return new { page.Total, page.Offset, page.Limit, page.HasMore, page.Revision, rows = page.Rows.Select(project) };
+        });
+        Bind(group, new("count", "Count all matching rows") { name, where, ifMatch },
+            (ws, p) => ws.Count(p.GetValue(name)!, Pairs(p, where), p.GetValue(ifMatch)));
         Bind(group, new("update", "Update the specified fields") { name, key, set, preview, ifMatch },
             (ws, p) => Single(ws.Update(p.GetValue(name)!, p.GetValue(key)!, Pairs(p, set),
                 p.GetValue(preview), p.GetValue(ifMatch))));
@@ -367,5 +382,24 @@ public sealed class CliApp
                 change.Key, change.SourceRow, change.TargetRow, change.Before, change.After, result.Revision, result.Backup
             };
         }
+    }
+
+    private static Func<DataRow, object> Projection(TableSchema table, string[]? select, bool withSource)
+    {
+        Dictionary<string, Func<DataRow, object?>> fields = [];
+        foreach (var path in (select ?? []).SelectMany(value => value.Split(',', StringSplitOptions.TrimEntries)))
+        {
+            if (path.Length == 0 || !fields.TryAdd(path, Assignments.Selector(table, path)))
+                throw new TableError("SELECTION", "Specify distinct nonempty paths with --select", field: path);
+        }
+        return row =>
+        {
+            var values = fields.Count == 0 ? (object)row.Values : fields.ToDictionary(p => p.Key, p => p.Value(row));
+            if (!withSource) return values;
+            var defaulted = (row.Defaulted ?? []).Where(path => fields.Count == 0 || fields.Keys.Any(prefix =>
+                path == prefix || path.StartsWith(prefix + ".", StringComparison.Ordinal) ||
+                path.StartsWith(prefix + "[", StringComparison.Ordinal)));
+            return new { row.SourceRow, values, defaulted };
+        };
     }
 }

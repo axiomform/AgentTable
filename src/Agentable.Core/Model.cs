@@ -171,7 +171,7 @@ public sealed class TableSchema
     }
 }
 
-public sealed record DataRow(int SourceRow, IReadOnlyDictionary<string, object> Values);
+public sealed record DataRow(int SourceRow, IReadOnlyDictionary<string, object> Values, IReadOnlyList<string>? Defaulted = null);
 public sealed record TableData(TableSchema Schema, IReadOnlyList<DataRow> Rows);
 
 public static class Names

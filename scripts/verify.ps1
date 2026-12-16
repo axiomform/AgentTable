@@ -44,6 +44,12 @@ try {
     & $cli -w $work row update Stage --key 42 --set 'rewards[0].count=7' --set 'drops[1].item_id=1001'
 
     $before = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
+    $count = & $cli -w $work --json row count Monster | ConvertFrom-Json
+    $page = & $cli -w $work --json row list Monster --select 'id,total_exp' --limit 1 --if-match $count.data.revision | ConvertFrom-Json
+    if ($count.data.count -ne 1 -or $page.data.hasMore -or $page.data.rows[0].total_exp -isnot [string] -or
+        $page.data.rows[0].total_exp -cne '9007199254740993') {
+        throw 'Expected one row with an exact 64-bit total.'
+    }
     $validation = & $cli -w $work --json validate --all-errors --max-errors 100 | ConvertFrom-Json
     if (!$validation.success -or $validation.data.Count -ne 5) { throw 'Expected five validated tables.' }
     & $cli -w $work generate --proto-out $proto --json-out $json

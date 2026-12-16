@@ -75,7 +75,7 @@ public sealed class DetailTests : TestWorkspace
         Assert.Equal(["HIGH", "LOW"], ArrayOf(ws, "tiers"));
         Assert.Empty(ArrayOf(ws, "tiers", "2"));
         Assert.Equal(1, Assert.Single(ws.Query("Item", new Dictionary<string, string>
-            { ["drops[1].count"] = "5", ["labels[1]"] = "'002" }, 10)).Values["id"]);
+            { ["drops[1].count"] = "5", ["labels[1]"] = "'002" }, 10).Rows).Values["id"]);
         ws.Update("Item", "1", new Dictionary<string, string>
         {
             ["drops[0].tier"] = "HIGH", ["drops[1]"] = """{"item_id":"13"}""",
@@ -85,7 +85,7 @@ public sealed class DetailTests : TestWorkspace
         Assert.Empty(ArrayOf(ws, "tiers"));
         Assert.Equal("new", Assert.Single(ArrayOf(ws, "labels")));
         Assert.Equal("second", Assert.Single(ArrayOf(ws, "labels", "2")));
-        Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["drops[1].count"] = "1", ["drops[2].item_id"] = "14" }, 10));
+        Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["drops[1].count"] = "1", ["drops[2].item_id"] = "14" }, 10).Rows);
         var output = Path.Combine(Root, "Generated");
         var result = Assert.Single(ConfigGenerator.Generate(ws.LoadAll(), output, output));
         using var json = JsonDocument.Parse(File.ReadAllText(result.Json));
@@ -113,7 +113,7 @@ public sealed class DetailTests : TestWorkspace
             sheet.Cell("B3").Value = 0;
             book.Save();
         }
-        Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["drops[0].item_id"] = "12" }, 10));
+        Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["drops[0].item_id"] = "12" }, 10).Rows);
         using (var book = new XLWorkbook(Xlsx))
         {
             var sheet = book.Worksheet("drops");

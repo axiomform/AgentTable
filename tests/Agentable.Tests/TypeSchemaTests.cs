@@ -77,7 +77,7 @@ public sealed class TypeSchemaTests : TestWorkspace
         ws.CreateSchema("Item", ".", "id", ["id:int", "levels:Alpha[]:2"]);
         ws.CreateWorkbook("Item");
         ws.Add("Item", new Dictionary<string, string> { ["id"] = "1", ["levels[0].value.value"] = "'001" });
-        Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["levels[0].value.value"] = "'001" }, 10));
+        Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["levels[0].value.value"] = "'001" }, 10).Rows);
         Assert.Equal(["id", "levels[0].value.value", "levels[1].value.value"],
             ws.Diff("Item").BeforeOrder);
         File.WriteAllText(Path.Combine(Root, "Beta.enum.xml"), "<enum name='Beta'><value no='0' name='NONE'/></enum>");

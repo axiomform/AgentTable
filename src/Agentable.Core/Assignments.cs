@@ -165,11 +165,22 @@ public static class Assignments
 
     public static Func<DataRow, bool> Predicate(TableSchema table, string path, string text)
     {
-        var field = table.Details.TryGetValue(Root(path), out var detail)
-            ? detail.Layout.ByName.GetValueOrDefault(DetailPath(detail, path).Normalized) : table.Layout.ByName.GetValueOrDefault(path);
-        if (field == null)
+        var field = Resolve(table, path);
+        if (field.Type is StructSchema or ArrayFieldType)
             throw new TableError("UNKNOWN_FIELD", $"Expected a scalar or enum path, got '{path}'", field: path);
-        var expected = Scalars.Parse(field.Field, text);
+        var expected = Scalars.Parse(field, text);
+        var get = Accessor(path);
+        return row => Equals(expected, get(row));
+    }
+
+    public static Func<DataRow, object?> Selector(TableSchema table, string path)
+    {
+        Resolve(table, path);
+        return Accessor(path);
+    }
+
+    private static Func<DataRow, object?> Accessor(string path)
+    {
         var parts = path.Split('.').Select(PathPart.Parse).ToArray();
         return row =>
         {
@@ -179,10 +190,10 @@ public static class Assignments
                 value = ((IReadOnlyDictionary<string, object>)value)[part.Name];
                 if (part.Index is not int index) continue;
                 var array = (object[])value;
-                if (index >= array.Length) return false;
+                if (index >= array.Length) return null;
                 value = array[index];
             }
-            return Equals(expected, value);
+            return value;
         };
     }
 }

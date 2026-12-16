@@ -63,7 +63,7 @@ public sealed class WorkspaceTests : TestWorkspace
         Assert.Equal(0, row.Values["price"]);
         Assert.Equal(false, row.Values["can_sell"]);
         ws.Update("Item", "2", new Dictionary<string, string> { ["can_sell"] = "TRUE", ["price"] = "50" });
-        Assert.Equal(2, Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["can_sell"] = "true" }, 10)).Values["id"]);
+        Assert.Equal(2, Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["can_sell"] = "true" }, 10).Rows).Values["id"]);
         ws.Delete("Item", "1");
         Error("ROW_NOT_FOUND", () => ws.Get("Item", "1"));
         Assert.Equal(50, Assert.Single(ws.Read("Item").Rows).Values["price"]);

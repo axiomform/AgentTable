@@ -98,8 +98,8 @@ public sealed class CompositeTests : TestWorkspace
             Assert.False(sheet.Cell("P2").HasFormula);
             Assert.True(sheet.Cell("J2").HasDataValidation);
         }
-        Assert.Equal(1, Run("row", "list", "Item", "--where", "rewards[1].count=1", "--where", "flags[1]=OFF").GetArrayLength());
-        Assert.Equal(0, Run("row", "list", "Item", "--where", "enemy_ids[2]=1").GetArrayLength());
+        Assert.Equal(1, Run("row", "list", "Item", "--where", "rewards[1].count=1", "--where", "flags[1]=OFF").GetProperty("rows").GetArrayLength());
+        Assert.Equal(0, Run("row", "list", "Item", "--where", "enemy_ids[2]=1").GetProperty("rows").GetArrayLength());
         Run("row", "update", "Item", "--key", "7", "--set", "rewards[1].count=6");
         Assert.Equal(6, Run("row", "get", "Item", "--key", "7").GetProperty("rewards")[1].GetProperty("count").GetInt32());
         Run("row", "update", "Item", "--key", "7", "--set", "rewards=[]", "--set", "info={}", "--set", "enemy_ids=[1]");
@@ -300,7 +300,7 @@ public sealed class CompositeTests : TestWorkspace
         Assert.Equal(1, ws.Sync("Item", request, true).Impact.ConvertedCells);
         ws.Sync("Item", request, false);
         Assert.False(ws.Diff("Item").NeedsSync);
-        Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["rewards[0].amount"] = "5" }, 1));
+        Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["rewards[0].amount"] = "5" }, 1).Rows);
         var removal = original.Replace("<field no=\"2\" name=\"count\" type=\"int\" min=\"1\" default=\"1\"/>", "");
         File.WriteAllText(Stack, removal);
         var drop = new Migration { Drop = ["cost.amount", "rewards[0].amount", "rewards[1].amount"] };
@@ -367,7 +367,7 @@ public sealed class CompositeTests : TestWorkspace
         var amounts = JsonSerializer.Serialize(Enumerable.Range(1, 4000));
         Run("row", "add", "Item", "--set", "id=10", "--set", $"tiers={tiers}", "--set", $"amounts={amounts}");
         Run("row", "update", "Item", "--key", "10", "--set", "amounts[3123]=5555");
-        var result = Run("row", "list", "Item", "--where", "tiers[499]=TIER499")[0];
+        var result = Run("row", "list", "Item", "--where", "tiers[499]=TIER499").GetProperty("rows")[0];
         Assert.Equal(4000, result.GetProperty("amounts").GetArrayLength());
         Assert.Equal(5555, result.GetProperty("amounts")[3123].GetInt32());
         Assert.Equal(4000, result.GetProperty("amounts")[3999].GetInt32());

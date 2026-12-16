@@ -67,6 +67,9 @@ public sealed partial class Workbook : IDisposable
 
     public TableData Read() => new(schema, ReadRows().ToArray());
 
+    public IEnumerable<DataRow> Rows(bool trackDefaults) =>
+        ReadRows(assembler: new ValueAssembler(schema.Layout, trackDefaults));
+
     public int Validate(ValidationErrors errors) => ReadRows(errors: errors).Count();
 
     private IEnumerable<DataRow> ReadRows(IReadOnlyDictionary<string, SourceColumn>? origins = null,

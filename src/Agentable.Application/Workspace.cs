@@ -5,6 +5,11 @@ using System.Globalization;
 namespace Agentable.Application;
 
 public sealed record TableSource(TableSchema Schema, string Xml, string Xlsx);
+public sealed record RowCount(int Count, string Revision);
+public sealed record RowPage(int Total, int Offset, int Limit, string Revision, IReadOnlyList<DataRow> Rows)
+{
+    public bool HasMore => Total - Offset > Rows.Count;
+}
 public sealed record TableSummary(string Table, int Rows);
 public sealed record ValidationReport(IReadOnlyList<TableSummary> Tables, IReadOnlyList<TableError> Errors);
 
@@ -192,22 +197,45 @@ public sealed class Workspace
         return new(tables, errors.Items);
     }
 
-    public DataRow Get(string name, string key) => Lookup(Read(name), key);
-
-    public IReadOnlyList<DataRow> Query(string name, IReadOnlyDictionary<string, string> where, int limit)
+    public DataRow Get(string name, string key, bool trackDefaults = false, string? ifMatch = null)
     {
-        if (limit < 1) throw new TableError("LIMIT", "--limit must be a positive integer");
-        var table = Read(name);
-        var filter = where.Select(pair => Assignments.Predicate(table.Schema, pair.Key, pair.Value)).ToArray();
-        return table.Rows.Where(row => filter.All(matches => matches(row))).Take(limit).ToArray();
+        var source = Find(name);
+        var schema = source.Schema;
+        var value = Scalars.Read(schema.Key, key);
+        using var workbook = Open(source, ifMatch);
+        return workbook.Rows(trackDefaults).SingleOrDefault(row => Equals(row.Values[schema.Index], value))
+            ?? throw new TableError("ROW_NOT_FOUND", $"Table {schema.Name} has no row with primary key '{key}'");
     }
 
-    private static DataRow Lookup(TableData data, string key)
+    public RowPage Query(string name, IReadOnlyDictionary<string, string> where, int limit, int offset = 0,
+        bool trackDefaults = false, string? ifMatch = null)
     {
-        var index = data.Schema.Index;
-        var value = Scalars.Read(data.Schema.Key, key);
-        return data.Rows.FirstOrDefault(row => Equals(row.Values[index], value))
-            ?? throw new TableError("ROW_NOT_FOUND", $"Table {data.Schema.Name} has no row with primary key '{key}'");
+        if (limit < 1) throw new TableError("LIMIT", "--limit must be a positive integer");
+        if (offset < 0) throw new TableError("OFFSET", "--offset must be a nonnegative integer");
+        return Search(name, where, limit, offset, trackDefaults, ifMatch);
+    }
+
+    public RowCount Count(string name, IReadOnlyDictionary<string, string> where, string? ifMatch = null)
+    {
+        var result = Search(name, where, 0, 0, false, ifMatch);
+        return new(result.Total, result.Revision);
+    }
+
+    private RowPage Search(string name, IReadOnlyDictionary<string, string> where, int limit, int offset,
+        bool trackDefaults, string? ifMatch)
+    {
+        var source = Find(name);
+        var predicates = where.Select(p => Assignments.Predicate(source.Schema, p.Key, p.Value)).ToArray();
+        using var workbook = Open(source, ifMatch);
+        List<DataRow> rows = [];
+        int total = 0;
+        foreach (var row in workbook.Rows(trackDefaults))
+        {
+            if (!predicates.All(matches => matches(row))) continue;
+            if (total >= offset && rows.Count < limit) rows.Add(row);
+            total++;
+        }
+        return new(total, offset, limit, workbook.Revision, rows);
     }
 
     public RowWrite Apply(string name, IReadOnlyList<RowEdit> edits, bool dryRun = false, string? ifMatch = null)
