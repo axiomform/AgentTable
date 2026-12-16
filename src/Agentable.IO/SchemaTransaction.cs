@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Agentable.Core;
@@ -52,8 +53,11 @@ public static class SchemaTransaction
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
         {
-            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None,
-                1, FileOptions.DeleteOnClose);
+            // A previous owner may have left the lock file behind. Only remove a
+            // file that this handle created while acquiring the exclusive lock.
+            return File.Exists(path)
+                ? new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
+                : new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
         }
         catch (IOException) { throw new TableError("BUSY", "Another schema publication is in progress", path); }
     }
@@ -167,6 +171,7 @@ public static class SchemaTransaction
         using var gate = Lock(root);
         RequireReady(root);
         var manifest = JsonSerializer.SerializeToUtf8Bytes(new Manifest(id, entries), Json);
+        var savedManifest = Path.Combine(backup, "manifest.json");
         var pendingTemp = journal + "." + id + ".tmp";
         HashSet<string> temps = [pendingTemp];
         List<string> saved = [];
@@ -190,18 +195,25 @@ public static class SchemaTransaction
                 }
                 if (change.Before != null) Save(Path.Combine(backup, entries[i].Path), change.Before);
             }
-            Save(Path.Combine(backup, "manifest.json"), manifest);
+            Save(savedManifest, manifest);
             WriteNew(pendingTemp, manifest);
             verifyInputs();
+            VerifyBackup();
+            CheckManifest(pendingTemp);
             File.Move(pendingTemp, journal);
+            temps.Remove(pendingTemp);
             try
             {
                 foreach (var change in changes)
                 {
-                    Swap(root, change, Temp(change));
+                    var temp = Temp(change);
+                    Swap(root, change, temp);
                     published++;
+                    temps.Remove(temp);
                 }
                 verifyPublished?.Invoke();
+                VerifyBackup();
+                CheckManifest(journal);
                 File.Delete(journal);
                 keepBackup = true;
                 return new(id, backup);
@@ -211,7 +223,11 @@ public static class SchemaTransaction
                 try
                 {
                     while (published > 0) Undo(root, changes[--published].Reverse());
-                    File.Delete(journal);
+                    if (File.Exists(journal))
+                    {
+                        CheckManifest(journal);
+                        File.Delete(journal);
+                    }
                 }
                 catch
                 {
@@ -230,6 +246,26 @@ public static class SchemaTransaction
                 foreach (var dir in folders)
                     if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
                         Directory.Delete(dir);
+            }
+        }
+
+        void CheckManifest(string path)
+        {
+            CheckPath(root, path);
+            if (!File.Exists(path) || !File.ReadAllBytes(path).AsSpan().SequenceEqual(manifest))
+                throw Invalid(path);
+        }
+
+        void VerifyBackup()
+        {
+            CheckManifest(savedManifest);
+            foreach (var entry in entries)
+            {
+                if (entry.Before == null) continue;
+                var path = Path.Combine(backup, entry.Path);
+                CheckPath(root, path);
+                if (Convert.ToHexStringLower(SchemaSnapshot.FileHash(path)) != entry.Before)
+                    throw Invalid(path);
             }
         }
 
@@ -269,6 +305,7 @@ public static class SchemaTransaction
         CheckPath(root, saved);
         if (!File.Exists(saved) || !File.ReadAllBytes(saved).AsSpan().SequenceEqual(bytes)) throw Invalid(saved);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes("agentable.recovery.v5\n" + root)));
         hash.AppendData(bytes);
         HashSet<string> paths = new(StringComparer.OrdinalIgnoreCase);
         List<SourceChange> changes = [];

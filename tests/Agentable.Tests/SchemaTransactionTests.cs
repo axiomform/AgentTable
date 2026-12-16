@@ -49,6 +49,67 @@ public sealed class SchemaTransactionTests : CliWorkspace
     }
 
     [Fact]
+    public void ExistingLockFileIsNotOwnedByThePublisher()
+    {
+        var changes = Prepare();
+        var gate = Path.Combine(Path.GetDirectoryName(Pending)!, "write.lock");
+        Directory.CreateDirectory(Path.GetDirectoryName(gate)!);
+        File.WriteAllText(gate, "existing");
+        var before = Snapshot();
+        using (File.Open(gate, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Error("BUSY", () => SchemaTransaction.Publish(Root, changes, () => { }));
+        Unchanged(before);
+        SchemaTransaction.Publish(Root, changes, () => { });
+        Assert.Equal("existing", File.ReadAllText(gate));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DamagedGroupBackupPreventsCommittingSourceReplacements(bool beforeSwap)
+    {
+        var changes = Prepare();
+        var original = Snapshot();
+        void Damage()
+        {
+            var group = Assert.Single(Directory.GetDirectories(Path.Combine(Root, ".agentable", "backups")));
+            var backup = Path.Combine(group, "Item.table.xml");
+            File.WriteAllText(backup, File.ReadAllText(backup).Replace("32", "64"));
+        }
+        Error("BACKUP", () => SchemaTransaction.Publish(Root, changes,
+            () => { if (beforeSwap) Damage(); },
+            () =>
+            {
+                Assert.False(beforeSwap);
+                Assert.Equal(changes[0].After, File.ReadAllBytes(Xml));
+                Damage();
+            }));
+        Unchanged(original);
+    }
+
+    [Fact]
+    public void ARecoveryPreviewBelongsToOneWorkspace()
+    {
+        var changes = Prepare();
+        var backup = SchemaTransaction.Publish(Root, changes, () => { });
+        File.Copy(Path.Combine(backup.Directory, "manifest.json"), Pending);
+        var source = SchemaTransaction.ReadRestore(Root, null);
+        var copy = Path.Combine(Root, "Generated", "Copy");
+        foreach (var (path, bytes) in Snapshot())
+        {
+            var target = Path.Combine(copy, Path.GetRelativePath(Root, path));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllBytes(target, bytes);
+        }
+        var before = Snapshot();
+        Error("CONFLICT", () => SchemaTransaction.Recover(copy, source.Revision));
+        Unchanged(before);
+        SchemaTransaction.Recover(copy, SchemaTransaction.ReadRestore(copy, null).Revision);
+        Assert.Equal(changes[0].Before, File.ReadAllBytes(Path.Combine(copy, "Item.table.xml")));
+        Assert.Equal(changes[0].After, File.ReadAllBytes(Xml));
+    }
+
+    [Fact]
     public void LateLockRollsBackEarlierReplacementAndLeavesOlderBackupsIntact()
     {
         var changes = Prepare();
