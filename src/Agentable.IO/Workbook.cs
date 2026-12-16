@@ -56,7 +56,8 @@ public sealed partial class Workbook : IDisposable
         book.SaveAs(buffer);
         var bytes = buffer.ToArray();
         using var check = new Workbook(path, schema, bytes);
-        check.Read();
+        // A new empty template may require a first batch to meet a minimum row count.
+        _ = check.ReadRows(checkRules: false).Count();
         SafeFiles.Create(path, bytes);
     }
 
@@ -73,7 +74,7 @@ public sealed partial class Workbook : IDisposable
     public int Validate(ValidationErrors errors) => ReadRows(errors: errors).Count();
 
     private IEnumerable<DataRow> ReadRows(IReadOnlyDictionary<string, SourceColumn>? origins = null,
-        ValidationErrors? errors = null, ValueAssembler? assembler = null)
+        ValidationErrors? errors = null, ValueAssembler? assembler = null, bool checkRules = true)
     {
         var diff = Layout.Compare(schema);
         if (diff.NeedsSync)
@@ -84,7 +85,29 @@ public sealed partial class Workbook : IDisposable
 
         assembler ??= new ValueAssembler(schema.Layout);
         var data = ReadData(assembler, origins, errors);
-        return schema.Details.Count == 0 ? data : JoinDetails(data, assembler, origins, errors);
+        var result = schema.Details.Count == 0 ? data : JoinDetails(data, assembler, origins, errors);
+        if (!checkRules || schema.Rules.Count == 0) return result;
+        var rows = result.ToArray();
+        if (errors?.Full != true) CheckTableRules(rows, assembler.RowCount, origins, errors);
+        return rows;
+    }
+
+    private void CheckTableRules(DataRow[] rows, int count, IReadOnlyDictionary<string, SourceColumn>? origins,
+        ValidationErrors? errors)
+    {
+        var columns = ColumnMap();
+        foreach (var rule in schema.Rules)
+        foreach (var failure in rule.Check(rows, count))
+        {
+            var error = new TableError(failure.Code, failure.Message, path,
+                failure.Row is int row ? $"Data!{row}:{row}" : "Data");
+            if (failure is { Row: int number, Field: { } field })
+            {
+                var cell = sheet.Cell(number, columns[field]);
+                error = Locate(error, cell, field, origins, CellText(cell, schema.ByName[field].Field.Scalar) ?? "");
+            }
+            if (Report(error, errors)) return;
+        }
     }
 
     private IEnumerable<DataRow> ReadData(ValueAssembler assembler, IReadOnlyDictionary<string, SourceColumn>? origins,
@@ -127,6 +150,7 @@ public sealed partial class Workbook : IDisposable
     private TableError Locate(TableError error, IXLCell cell, string field, IReadOnlyDictionary<string, SourceColumn>? origins,
         string? actual = null)
     {
+        if (error is { Code: "DUPLICATE_ITEMS", Field: null }) actual = null;
         if (origins == null) return new(error.Code, error.Message, path, cell.Worksheet.Name + "!" + cell.Address, field, actual);
         var row = cell.Address.RowNumber;
         if (!origins.TryGetValue(field, out var origin))

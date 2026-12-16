@@ -7,7 +7,7 @@ using Agentable.Core;
 namespace Agentable.IO;
 
 // Register shared definitions before binding references so discovery order never affects type lookup.
-public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumerable<string>? targetNames = null)
+public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumerable<string>? targetNames = null)
 {
     private readonly HashSet<string> targets = new(targetNames ?? [], StringComparer.Ordinal);
     private sealed class Declaration(string path, XElement element)
@@ -91,9 +91,19 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumer
                     throw new TableError("TARGET", $"Target '{outside}' is outside the scope of table '{name}'",
                         path, Line(root), field.Name);
         }
-        return new TableSchema(name, Required(root, "index"), fields, reserved, types,
-            (string?)root.Attribute("comment"), scope);
+        try
+        {
+            return new TableSchema(name, Required(root, "index"), fields, reserved, types,
+                (string?)root.Attribute("comment"), scope, ReadRules(root, fields));
+        }
+        catch (TableError ex) when (ex.File == null && ex.Location == null)
+        {
+            throw new TableError(ex.Code, ex.Message, path, MemberLine(root, ex.Field), ex.Field);
+        }
     });
+
+    private static string MemberLine(XElement owner, string? field) =>
+        Line(owner.Elements("field").FirstOrDefault(f => (string?)f.Attribute("name") == field) ?? owner);
 
     private string[]? Targets(XElement node)
     {
@@ -186,7 +196,7 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumer
         }
         catch (TableError ex) when (ex.File == null)
         {
-            throw new TableError(ex.Code, ex.Message, declaration.Path, ex.Location ?? Line(node), ex.Field);
+            throw new TableError(ex.Code, ex.Message, declaration.Path, ex.Location ?? MemberLine(node, ex.Field), ex.Field);
         }
         finally { declaration.Resolving = false; }
     }
@@ -197,29 +207,33 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumer
         List<Reserved> reserved = [];
         foreach (var node in root.Elements())
         {
-            if (root.Name == "table" && (node.Name == "struct" || node.Name == "enum")) continue;
+            if (root.Name == "table" && (node.Name == "struct" || node.Name == "enum" || node.Name == "rules")) continue;
             Leaf(node);
             if (node.Name == "reserved") reserved.Add(Reservation(node));
             else if (node.Name == "field")
             {
                 Check(node, "no", "name", "type", "comment", "default", "min", "max", "minLength", "maxLength",
-                    "unique", "minItems", "maxItems", "layout", "target", "presence");
+                    "unique", "minItems", "maxItems", "layout", "target", "presence", "pattern", "uniqueItems", "uniqueBy");
                 var name = Required(node, "name");
                 try
                 {
                     var type = ParseType(Required(node, "type"), local, depth);
                     if (node.Attribute("presence") != null && type is StructSchema or ArrayFieldType)
                         throw Bad(node, "Only scalar or enum fields can declare presence");
+                    MemberPaths? uniqueBy = null;
+                    if (node.Attribute("uniqueBy") is { } by)
+                    {
+                        if (type is not ArrayFieldType { Element: StructSchema element } || node.Attribute("uniqueItems") != null)
+                            throw Bad(node, "uniqueBy requires a struct array without uniqueItems");
+                        uniqueBy = new(element.Fields, Paths(by.Value));
+                    }
+                    if (node.Attribute("uniqueItems") != null && type is not ArrayFieldType { Element: ScalarFieldType or EnumSchema })
+                        throw Bad(node, "uniqueItems requires a scalar or enum array");
                     fields.Add(new Field(Number(node, "no"), name, type,
                         (string?)node.Attribute("comment"), (string?)node.Attribute("default"),
                         (string?)node.Attribute("min"), (string?)node.Attribute("max"),
                         OptionalNumber(node, "minLength"), OptionalNumber(node, "maxLength"),
-                        (string?)node.Attribute("unique") switch
-                        {
-                            null or "false" => false,
-                            "true" => true,
-                            _ => throw Bad(node, "The unique attribute must be true or false")
-                        }, OptionalNumber(node, "minItems"), OptionalNumber(node, "maxItems"),
+                        Flag(node, "unique"), OptionalNumber(node, "minItems"), OptionalNumber(node, "maxItems"),
                         (string?)node.Attribute("layout") switch
                         {
                             null => null,
@@ -231,7 +245,7 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumer
                             null or "required" => FieldPresence.Required,
                             "optional" => FieldPresence.Optional,
                             _ => throw Bad(node, "The presence attribute must be required or optional")
-                        }));
+                        }, (string?)node.Attribute("pattern"), Flag(node, "uniqueItems"), uniqueBy));
                 }
                 catch (TableError ex) when (ex.File == null)
                 {
@@ -286,7 +300,7 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumer
     {
         var root = new XElement("table", new XAttribute("name", schema.Name), new XAttribute("index", schema.Index),
             Attr("comment", schema.Comment), Target(schema.Targets), schema.LocalTypes.Select(Definition),
-            schema.Reserved.Select(Reserve), schema.Fields.Select(Member));
+            schema.Reserved.Select(Reserve), schema.Fields.Select(Member), WriteRules(schema.Rules));
         using var output = new MemoryStream();
         new XDocument(root).Save(output);
         var bytes = output.ToArray();
@@ -306,7 +320,9 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumer
             Attr("default", f.Default), Attr("min", f.Min), Attr("max", f.Max),
             Attr("minLength", f.MinLength), Attr("maxLength", f.MaxLength), f.Unique ? Attr("unique", "true") : null,
             Attr("minItems", f.MinItems), Attr("maxItems", f.MaxItems), Attr("layout", f.Layout?.ToString().ToLowerInvariant()),
-            Target(f.Targets), Attr("presence", f.Presence == FieldPresence.Optional ? "optional" : null));
+            Target(f.Targets), Attr("presence", f.Presence == FieldPresence.Optional ? "optional" : null),
+            Attr("pattern", f.Pattern), f.UniqueItems ? Attr("uniqueItems", "true") : null,
+            Attr("uniqueBy", f.UniqueBy == null ? null : string.Join(",", f.UniqueBy.Names)));
         static XAttribute? Target(IReadOnlyList<string>? names) => names == null ? null : new("target", string.Join(',', names));
         static XAttribute? Attr(string key, object? value) => value == null ? null : new(key, value);
     }

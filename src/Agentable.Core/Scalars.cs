@@ -1,10 +1,27 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Agentable.Core;
 
 public static class Scalars
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
+
+    internal static Regex CompilePattern(string pattern, string name)
+    {
+        try
+        {
+            const RegexOptions options = RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+            var timeout = TimeSpan.FromMilliseconds(250);
+            // Parse the unwrapped expression too so unmatched parentheses cannot escape the anchors.
+            _ = new Regex(pattern, options, timeout);
+            return new Regex(@"\A(?:" + pattern + @")\z", options, timeout);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            throw new TableError("CONSTRAINT", $"Invalid pattern for {name}: {ex.Message}", field: name);
+        }
+    }
 
     public static ScalarType? TypeOf(string name) => name switch
     {
@@ -77,6 +94,18 @@ public static class Scalars
             : cell);
         if (value is string s && (s.Length < field.MinLength || s.Length > field.MaxLength))
             throw new TableError("LENGTH", $"String length {s.Length} for field {field.Name} is outside the allowed range", field: field.Name);
+        if (value is string text && field.Matcher != null)
+        {
+            try
+            {
+                if (!field.Matcher.IsMatch(text))
+                    throw new TableError("PATTERN", $"Field {field.Name} must match '{field.Pattern}'", field: field.Name);
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                throw new TableError("PATTERN_TIMEOUT", $"Matching the pattern for {field.Name} timed out", field: field.Name);
+            }
+        }
         if ((field.Min != null && ((IComparable)value).CompareTo(Parse(field, field.Min)) < 0)
             || (field.Max != null && ((IComparable)value).CompareTo(Parse(field, field.Max)) > 0))
             throw new TableError("RANGE", $"Value {cell ?? field.Default} for field {field.Name} is outside the range [{field.Min}, {field.Max}]", field: field.Name);

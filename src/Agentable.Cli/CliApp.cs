@@ -219,6 +219,7 @@ public sealed partial class CliApp
                 schema.Comment,
                 schema.Reserved,
                 fields = schema.Fields.Select(DescribeField),
+                rules = schema.Rules.Select(DescribeRule),
                 localTypes = schema.LocalTypes.Select(DescribeType),
                 columns = schema.Columns.Select(c => new
                 {
@@ -236,8 +237,17 @@ public sealed partial class CliApp
     {
         f.No, f.Name, type = f.TypeName, f.JsonName, f.Comment, f.Default, f.Min, f.Max,
         presence = f.Type is StructSchema or ArrayFieldType ? null : f.Presence.ToString().ToLowerInvariant(),
-        f.MinLength, f.MaxLength, f.Unique, f.MinItems, f.MaxItems, f.Targets,
+        f.MinLength, f.MaxLength, f.Pattern, f.Unique, f.MinItems, f.MaxItems, f.UniqueItems,
+        uniqueBy = f.UniqueBy?.Names, f.Targets,
         layout = f.Type is ArrayFieldType ? (f.Layout ?? ArrayLayout.Columns).ToString().ToLowerInvariant() : null
+    };
+
+    private static object DescribeRule(TableRule rule) => rule switch
+    {
+        TableRule.Unique u => new { type = "unique", fields = u.Fields.Names },
+        TableRule.Sequence s => new { type = "sequence", s.Field, s.Start, s.Step, groupBy = s.GroupBy?.Names },
+        TableRule.RowCount r => new { type = "rowCount", r.Min, r.Max },
+        _ => throw new InvalidOperationException("Unknown table rule")
     };
 
     private static object DescribeType(NamedType type) => new

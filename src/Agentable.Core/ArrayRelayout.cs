@@ -28,7 +28,7 @@ public sealed record ArrayRelayout(TableSchema Source, MigrationPlan Plan)
             return field with { Layout = ArrayLayout.Columns, MaxItems = indices.Max() + 1 };
         }).ToArray();
         var source = new TableSchema(target.Name, target.Index, fields, target.Reserved, target.LocalTypes,
-            target.Comment, target.Targets);
+            target.Comment, target.Targets, target.Rules);
         if (sheet.Compare(source).NeedsSync)
             throw Invalid("Specify every layout change and keep other field names, numbers, types and key unchanged");
         var unchanged = sheet.Headers.Where(h => !moves.Contains(Assignments.Root(h))).ToDictionary(h => h);

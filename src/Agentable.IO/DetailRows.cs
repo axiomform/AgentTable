@@ -79,7 +79,7 @@ public sealed partial class Workbook
         foreach (var (name, detail) in schema.Details)
         {
             if (errors?.Full == true) yield break;
-            var values = ReadDetailRows(detail, rows, main, columns, origins, errors, defaults);
+            var values = ReadDetailRows(detail, main, columns, origins, errors, defaults);
             arrays.Add(name, values);
         }
         if (errors?.Full == true) yield break;
@@ -101,7 +101,7 @@ public sealed partial class Workbook
         }
     }
 
-    private Dictionary<object, object[]> ReadDetailRows(DetailSchema detail, DataRow[] rows, ValueAssembler main,
+    private Dictionary<object, object[]> ReadDetailRows(DetailSchema detail, ValueAssembler main,
         Dictionary<string, int> columns, IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors,
         Dictionary<object, List<string>>? defaults)
     {
@@ -115,7 +115,7 @@ public sealed partial class Workbook
         foreach (var row in DataRows(sourceSheet))
         {
             var owner = ReadLink(sourceSheet.Cell(row, 1), schema.Key, "owner_key");
-            if (owner != null && !main.HasKey(schema.Index, owner))
+            if (owner != null && !main.Keys(schema.Index).ContainsKey(owner))
                 Error("ORPHAN", $"No {schema.Name} row with key '{owner}'", row, 1);
             if (errors?.Full == true) return [];
             var position = (int?)ReadLink(sourceSheet.Cell(row, 2), DetailSchema.Position, "position");
@@ -132,18 +132,19 @@ public sealed partial class Workbook
         }
         main.IncludeDefaults(assembler);
         Dictionary<object, object[]> arrays = [];
-        foreach (var parent in rows)
+        // A valid key still owns its details when another cell in the Data row fails.
+        foreach (var (key, parentRow) in main.Keys(schema.Index))
         {
-            var key = parent.Values[schema.Index];
             grouped.TryGetValue(key, out var items);
             if ((items?.Count ?? 0) < detail.Field.MinItems)
             {
                 var error = new TableError("ARRAY_LENGTH", $"Array {name} requires at least {detail.Field.MinItems} items for '{key}'");
-                var location = Locate(error, sheet.Cell(parent.SourceRow, columns[schema.Index]), schema.Index, origins);
+                var location = Locate(error, sheet.Cell(parentRow, columns[schema.Index]), schema.Index, origins);
                 if (Report(new(error.Code, error.Message, path, location.Location, name), errors)) return [];
             }
             if (items == null) continue;
             int next = 0;
+            var distinct = detail.Field.CheckItems ? new ArrayUniqueness(detail.Field) : null;
             foreach (var (position, item) in items)
             {
                 if (position != next)
@@ -152,6 +153,13 @@ public sealed partial class Workbook
                     if (errors?.Full == true) return [];
                 }
                 next = position + 1;
+                if (item.Value != null && distinct?.Check(item.Value, position) is { } duplicate)
+                {
+                    var field = name + "[]" + distinct.Suffix;
+                    var cell = sourceSheet.Cell(item.SourceRow, columns[field]);
+                    var literal = CellText(cell, schema.ByName[field].Field.Scalar) ?? "";
+                    if (Report(Locate(duplicate, cell, field, origins, literal), errors)) return [];
+                }
                 if (defaults != null && item.Defaulted != null)
                 {
                     if (!defaults.TryGetValue(key, out var paths)) defaults.Add(key, paths = []);

@@ -74,8 +74,10 @@ public sealed record Field(int No, string Name, FieldType Type, string? Comment 
     string? Default = null, string? Min = null, string? Max = null,
     int? MinLength = null, int? MaxLength = null, bool Unique = false,
     int? MinItems = null, int? MaxItems = null, ArrayLayout? Layout = null,
-    IReadOnlyList<string>? Targets = null, FieldPresence Presence = FieldPresence.Required)
+    IReadOnlyList<string>? Targets = null, FieldPresence Presence = FieldPresence.Required,
+    string? Pattern = null, bool UniqueItems = false, MemberPaths? UniqueBy = null)
 {
+    internal Regex? Matcher { get; } = Pattern == null ? null : Scalars.CompilePattern(Pattern, Name);
     public string TypeName => Type.Name;
     public FieldType ElementType => Type is ArrayFieldType array ? array.Element : Type;
     public ScalarType? Scalar => (Type as ScalarFieldType)?.Kind;
@@ -85,7 +87,11 @@ public sealed record Field(int No, string Name, FieldType Type, string? Comment 
     public static bool IsKeyType(ScalarType? type) =>
         type is ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong or ScalarType.String;
 
-    public Field AsElement() => this with { Type = ElementType, MinItems = null, MaxItems = null, Layout = null };
+    public bool CheckItems => UniqueItems || UniqueBy != null;
+    public Field AsElement() => this with
+    {
+        Type = ElementType, MinItems = null, MaxItems = null, Layout = null, UniqueItems = false, UniqueBy = null
+    };
 }
 
 public sealed record Reserved(int No, string Name);
@@ -97,6 +103,7 @@ public sealed class TableSchema
     public IReadOnlyList<Field> Fields { get; }
     public IReadOnlyList<Reserved> Reserved { get; }
     public IReadOnlyList<NamedType> LocalTypes { get; }
+    public IReadOnlyList<TableRule> Rules { get; }
     public string? Comment { get; }
     public IReadOnlyList<string>? Targets { get; }
     public Field Key => GetField(Index);
@@ -109,10 +116,12 @@ public sealed class TableSchema
         ?? throw new TableError("UNKNOWN_FIELD", $"Table {Name} has no field named {name}", field: name);
 
     public TableSchema(string name, string index, IReadOnlyList<Field> fields, IReadOnlyList<Reserved> reserved,
-        IReadOnlyList<NamedType> localTypes, string? comment = null, IReadOnlyList<string>? targets = null)
+        IReadOnlyList<NamedType> localTypes, string? comment = null, IReadOnlyList<string>? targets = null,
+        IReadOnlyList<TableRule>? rules = null)
     {
         (Name, Index, Fields, Reserved, LocalTypes, Comment) = (name, index, fields, reserved, localTypes, comment);
         Targets = targets;
+        Rules = rules ?? [];
         Names.CheckTable(Name);
         ValidateFields(Fields, Reserved, true);
         if (!Field.IsKeyType(Key.Scalar) || Key.Default != null || Key.Presence != FieldPresence.Required)
@@ -147,6 +156,12 @@ public sealed class TableSchema
                 Reject("optional applies only to scalar or enum fields without a default");
             if (field.Unique && (!table || field.Type is ArrayFieldType or StructSchema))
                 Reject("unique applies only to top-level scalar or enum fields");
+            if (field.Pattern != null && field.ElementType is not ScalarFieldType { Kind: ScalarType.String })
+                Reject("pattern applies only to strings");
+            if (field.UniqueItems && field.Type is not ArrayFieldType { Element: ScalarFieldType or EnumSchema })
+                Reject("uniqueItems applies only to scalar or enum arrays");
+            if (field.UniqueBy != null && field.Type is not ArrayFieldType { Element: StructSchema })
+                Reject("uniqueBy applies only to struct arrays");
             if (field.Type is ArrayFieldType)
             {
                 if (field.Default != null) Reject("arrays do not have a default literal");

@@ -7,7 +7,8 @@ public sealed partial class Workbook
 {
     public RowWrite EditRows(IReadOnlyList<RowEdit> edits, string backupDirectory, bool dryRun)
     {
-        var plan = PlannedRow.Prepare(Read(), edits);
+        // Row-count and sequence rules can require inserting or deleting several rows together.
+        var plan = PlannedRow.Prepare(new(schema, ReadRows(checkRules: false).ToArray()), edits);
         var columns = ColumnMap();
         var lastRow = sheet.LastRowUsed(XLCellsUsedOptions.Contents)!.RowNumber();
         Dictionary<string, DetailIndex> indexes = [];

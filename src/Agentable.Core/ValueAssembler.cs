@@ -12,12 +12,14 @@ public sealed class ValueAssembler(WorkbookLayout layout, bool trackDefaults = f
         .Where(c => c.Binding.IsKey || c.Field.Unique).ToDictionary(c => c.Name, _ => new Dictionary<object, int>());
 
     public long DefaultedCells { get; private set; }
+    public int RowCount { get; private set; }
     public bool TrackDefaults { get; } = trackDefaults;
-    public bool HasKey(string key, object value) => unique[key].ContainsKey(value);
+    public IReadOnlyDictionary<object, int> Keys(string key) => unique[key];
     public void IncludeDefaults(ValueAssembler detail) => DefaultedCells += detail.DefaultedCells;
 
     public DataRow? Read(int row, CellInput[] cells, Func<int, TableError, bool> report)
     {
+        RowCount++;
         var valid = true;
         var stop = false;
         List<string>? defaults = null;
@@ -54,12 +56,18 @@ public sealed class ValueAssembler(WorkbookLayout layout, bool trackDefaults = f
                     Reject(node.Children[length].Start, new("ARRAY_LENGTH",
                         $"Array {node.Path} requires at least {node.Field.MinItems} items, got {length}"));
                 List<object> items = new(length);
+                var distinct = node.Field.CheckItems ? new ArrayUniqueness(node.Field) : null;
                 for (int i = 0; i < length && !stop; i++)
                 {
                     var element = node.Children[i];
                     if (Empty(element))
                         Reject(element.Start, new("ARRAY_GAP", $"Missing {element.Path} before a populated element"));
-                    else if (ReadNode(element) is { } value) items.Add(value);
+                    else if (ReadNode(element) is { } value)
+                    {
+                        if (!stop && distinct?.Check(value, i) is { } error)
+                            Reject(layout.Find(element.Path + distinct.Suffix).Start, error);
+                        items.Add(value);
+                    }
                 }
                 return items.ToArray();
             }
