@@ -1,0 +1,43 @@
+using Agentable.Core;
+
+namespace Agentable.IO;
+
+public static class SafeFiles
+{
+    public static void Create(string path, byte[] bytes)
+    {
+        WithTemp(path, bytes, temp => File.Move(temp, path, false));
+    }
+
+    public static string ReplaceWorkbook(string path, byte[] original, byte[] updated, string backupDir)
+    {
+        var backup = Path.Combine(backupDir, $"{Path.GetFileNameWithoutExtension(path)}.{DateTime.UtcNow:yyyyMMddHHmmssfff}.{Guid.NewGuid():N}.xlsx");
+        WithTemp(path, updated, temp =>
+        {
+            if (File.Exists(Path.Combine(Path.GetDirectoryName(path)!, "~$" + Path.GetFileName(path))))
+                throw new TableError("BUSY", "Excel 正在编辑该文件，请先关闭工作簿", path);
+            Directory.CreateDirectory(backupDir);
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (file.Length != original.Length)
+                throw Changed();
+            var current = new byte[original.Length];
+            file.ReadExactly(current);
+            if (!original.AsSpan().SequenceEqual(current))
+                throw Changed();
+            File.Replace(temp, path, backup);
+        });
+        return backup;
+        TableError Changed() => new("CONFLICT", "读取后文件已被修改，请重新加载", path);
+    }
+
+    private static void WithTemp(string path, byte[] bytes, Action<string> publish)
+    {
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temp, bytes);
+            publish(temp);
+        }
+        finally { File.Delete(temp); }
+    }
+}

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Agentable.Core/Agentable.Core.csproj" />
+    <PackageReference Include="ClosedXML" />
+  </ItemGroup>
+</Project>

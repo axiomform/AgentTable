@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Agentable.Core/Agentable.Core.csproj" />
+    <Project Path="src/Agentable.IO/Agentable.IO.csproj" />
+    <Project Path="src/Agentable.Application/Agentable.Application.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Agentable.Tests/Agentable.Tests.csproj" />
+  </Folder>
+</Solution>

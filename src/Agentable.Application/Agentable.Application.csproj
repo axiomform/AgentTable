@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Agentable.IO/Agentable.IO.csproj" />
+  </ItemGroup>
+</Project>
