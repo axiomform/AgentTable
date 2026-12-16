@@ -180,6 +180,14 @@ public static class Assignments
         return Accessor(path);
     }
 
+    // Clearing a member must neither create a new element nor erase its last physical cell.
+    internal static void CheckElement(DataRow row, string path)
+    {
+        var end = path.LastIndexOf(']');
+        if (end >= 0 && Accessor(path[..(end + 1)])(row) == null)
+            throw new TableError("ASSIGNMENT", $"Clearing {path} requires an existing element that remains present", field: path);
+    }
+
     private static Func<DataRow, object?> Accessor(string path)
     {
         var parts = path.Split('.').Select(PathPart.Parse).ToArray();
@@ -188,7 +196,8 @@ public static class Assignments
             object value = row.Values;
             foreach (var part in parts)
             {
-                value = ((IReadOnlyDictionary<string, object>)value)[part.Name];
+                if (!((IReadOnlyDictionary<string, object>)value).TryGetValue(part.Name, out var member)) return null;
+                value = member;
                 if (part.Index is not int index) continue;
                 var array = (object[])value;
                 if (index >= array.Length) return null;

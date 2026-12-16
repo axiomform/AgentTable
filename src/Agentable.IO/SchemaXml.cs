@@ -203,11 +203,14 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumer
             else if (node.Name == "field")
             {
                 Check(node, "no", "name", "type", "comment", "default", "min", "max", "minLength", "maxLength",
-                    "unique", "minItems", "maxItems", "layout", "target");
+                    "unique", "minItems", "maxItems", "layout", "target", "presence");
                 var name = Required(node, "name");
                 try
                 {
-                    fields.Add(new Field(Number(node, "no"), name, ParseType(Required(node, "type"), local, depth),
+                    var type = ParseType(Required(node, "type"), local, depth);
+                    if (node.Attribute("presence") != null && type is StructSchema or ArrayFieldType)
+                        throw Bad(node, "Only scalar or enum fields can declare presence");
+                    fields.Add(new Field(Number(node, "no"), name, type,
                         (string?)node.Attribute("comment"), (string?)node.Attribute("default"),
                         (string?)node.Attribute("min"), (string?)node.Attribute("max"),
                         OptionalNumber(node, "minLength"), OptionalNumber(node, "maxLength"),
@@ -223,7 +226,12 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumer
                             "columns" => ArrayLayout.Columns,
                             "sheet" => ArrayLayout.Sheet,
                             _ => throw Bad(node, "The layout attribute must be columns or sheet")
-                        }, Targets(node)));
+                        }, Targets(node), (string?)node.Attribute("presence") switch
+                        {
+                            null or "required" => FieldPresence.Required,
+                            "optional" => FieldPresence.Optional,
+                            _ => throw Bad(node, "The presence attribute must be required or optional")
+                        }));
                 }
                 catch (TableError ex) when (ex.File == null)
                 {
@@ -298,7 +306,7 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumer
             Attr("default", f.Default), Attr("min", f.Min), Attr("max", f.Max),
             Attr("minLength", f.MinLength), Attr("maxLength", f.MaxLength), f.Unique ? Attr("unique", "true") : null,
             Attr("minItems", f.MinItems), Attr("maxItems", f.MaxItems), Attr("layout", f.Layout?.ToString().ToLowerInvariant()),
-            Target(f.Targets));
+            Target(f.Targets), Attr("presence", f.Presence == FieldPresence.Optional ? "optional" : null));
         static XAttribute? Target(IReadOnlyList<string>? names) => names == null ? null : new("target", string.Join(',', names));
         static XAttribute? Attr(string key, object? value) => value == null ? null : new(key, value);
     }

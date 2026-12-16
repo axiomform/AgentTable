@@ -12,6 +12,8 @@ public sealed partial class CliApp
         var name = new Argument<string>("table");
         var key = Required("--key", "Primary key value");
         var set = Many("--set", "Set path=value. Use JSON for a whole struct or array", true);
+        var update = Many("--set", "Set path=value. Use JSON for a whole struct or array");
+        var clear = Many("--clear", "Clear a scalar or enum cell to omit it or restore its XML default");
         var where = Many("--where", "Match a scalar or enum path=value exactly. All conditions must match");
         var select = Many("--select", "Return only these comma-separated field paths");
         var source = new Option<bool>("--with-source")
@@ -46,9 +48,9 @@ public sealed partial class CliApp
         });
         Bind(group, new("count", "Count all matching rows") { name, where, ifMatch },
             (ws, p) => ws.Count(p.GetValue(name)!, Pairs(p, where), p.GetValue(ifMatch)));
-        Bind(group, new("update", "Update the specified fields") { name, key, set, preview, ifMatch },
-            (ws, p) => Single(ws.Update(p.GetValue(name)!, p.GetValue(key)!, Pairs(p, set),
-                p.GetValue(preview), p.GetValue(ifMatch))));
+        Bind(group, new("update", "Set or clear the specified fields") { name, key, update, clear, preview, ifMatch },
+            (ws, p) => Single(ws.Update(p.GetValue(name)!, p.GetValue(key)!, Pairs(p, update),
+                p.GetValue(preview), p.GetValue(ifMatch), p.GetValue(clear))));
         Bind(group, new("delete", "Delete a row by primary key") { name, key, preview, ifMatch },
             (ws, p) => Single(ws.Delete(p.GetValue(name)!, p.GetValue(key)!, p.GetValue(preview), p.GetValue(ifMatch))));
         var apply = new Command("apply", "Apply a batch of row edits to one workbook with a single backup")
@@ -61,7 +63,8 @@ public sealed partial class CliApp
               {"op":"delete","key":3}
             ]}
 
-            Use each key once. Quote long and ulong values as decimal strings, including keys.
+            Updates accept set, a clear array of cell paths, or both. Use each key once.
+            Quote long and ulong values as decimal strings, including keys.
             Preview with --dry-run --json. To apply, send the same edits with --if-match set to data.revision.
             """;
         Bind(group, apply, (ws, p) =>

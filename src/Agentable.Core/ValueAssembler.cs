@@ -71,6 +71,7 @@ public sealed class ValueAssembler(WorkbookLayout layout, bool trackDefaults = f
                 Reject(node.Start, cell.Error);
                 return null;
             }
+            if (cell.Empty && column.Field.Presence == FieldPresence.Optional) return null;
             try
             {
                 var value = Scalars.Read(column.Field, cell.Text);

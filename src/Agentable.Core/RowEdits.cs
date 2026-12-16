@@ -5,7 +5,7 @@ public abstract record RowEdit
     public (string? File, string Location)? Source { get; init; }
 
     public sealed record Add(IReadOnlyDictionary<string, string> Set) : RowEdit;
-    public sealed record Update(string Key, IReadOnlyDictionary<string, string> Set) : RowEdit;
+    public sealed record Update(string Key, IReadOnlyDictionary<string, string> Set, IReadOnlyList<string>? Clear = null) : RowEdit;
     public sealed record Delete(string Key) : RowEdit;
 }
 
@@ -57,11 +57,37 @@ public sealed record PlannedRow(RowEdit Edit, object Key, DataRow? Original)
                 throw new TableError("DUPLICATE", $"Key '{key}' already exists in row {original.SourceRow}", field: schema.Index);
             if (edit is not RowEdit.Add && original == null)
                 throw new TableError("ROW_NOT_FOUND", $"Table {schema.Name} has no row with primary key '{text}'", field: schema.Index);
+            var set = edit is RowEdit.Add addition ? addition.Set : (edit as RowEdit.Update)?.Set;
+            if (set != null)
+                foreach (var (path, value) in set)
+                {
+                    if (value.Length != 0) continue;
+                    var field = Assignments.Resolve(schema, path);
+                    if (field.Presence == FieldPresence.Optional || field.Default is { Length: > 0 })
+                        throw new TableError("ASSIGNMENT", $"Omit {path} on add or clear it explicitly on update", field: path);
+                }
             if (edit is RowEdit.Update change)
             {
-                if (change.Set.Count == 0) throw new TableError("SET", "Specify at least one field to update");
-                if (change.Set.ContainsKey(schema.Index))
+                if (change.Set.Count == 0 && change.Clear is not { Count: > 0 })
+                    throw new TableError("SET", "Specify at least one field to set or clear");
+                if (change.Set.ContainsKey(schema.Index) || change.Clear?.Contains(schema.Index) == true)
                     throw new TableError("IMMUTABLE_KEY", "The update command cannot change the primary key", field: schema.Index);
+                if (change.Clear is { Count: > 0 })
+                {
+                    var values = change.Set.ToDictionary();
+                    foreach (var path in change.Clear)
+                    {
+                        var field = Assignments.Resolve(schema, path);
+                        if (!values.TryAdd(path, ""))
+                            throw new TableError("ASSIGNMENT", $"Overlapping assignments for {path}", field: path);
+                        if (field.Type is StructSchema or ArrayFieldType)
+                            throw new TableError("ASSIGNMENT", "Only scalar and enum cells can be cleared", field: path);
+                        if (field.Presence == FieldPresence.Required && field.Default == null)
+                            throw new TableError("REQUIRED", $"Cannot clear required field {path}", field: path);
+                        Assignments.CheckElement(original!, path);
+                    }
+                    edit = change with { Set = values };
+                }
             }
             return new(edit, key, original);
         }
@@ -74,9 +100,11 @@ public sealed record PlannedRow(RowEdit Edit, object Key, DataRow? Original)
         if (target == null) throw new TableError("ROUNDTRIP", $"Edited row with key '{Key}' is missing");
         if (Edit is RowEdit.Add) return new("add", Key, null, target.SourceRow, null, target.Values);
 
-        var roots = ((RowEdit.Update)Edit).Set.Keys.Select(Assignments.Root).Distinct().ToArray();
+        var change = (RowEdit.Update)Edit;
+        foreach (var path in change.Clear ?? []) Assignments.CheckElement(target, path);
+        var roots = change.Set.Keys.Select(Assignments.Root).Distinct().ToArray();
         return new("update", Key, Original!.SourceRow, target.SourceRow,
-            roots.ToDictionary(name => name, name => Original.Values[name]),
-            roots.ToDictionary(name => name, name => target.Values[name]));
+            roots.Where(Original.Values.ContainsKey).ToDictionary(name => name, name => Original.Values[name]),
+            roots.Where(target.Values.ContainsKey).ToDictionary(name => name, name => target.Values[name]));
     }
 }

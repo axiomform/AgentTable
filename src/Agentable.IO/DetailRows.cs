@@ -88,8 +88,12 @@ public sealed partial class Workbook
             var owner = row.Values[schema.Index];
             var values = new Dictionary<string, object>(schema.Fields.Count);
             foreach (var field in schema.Fields)
-                values[field.Name] = arrays.TryGetValue(field.Name, out var byKey)
-                    ? byKey.GetValueOrDefault(owner, []) : row.Values[field.Name];
+            {
+                if (arrays.TryGetValue(field.Name, out var byKey))
+                    values[field.Name] = byKey.GetValueOrDefault(owner, []);
+                else if (row.Values.TryGetValue(field.Name, out var value))
+                    values[field.Name] = value;
+            }
             var paths = row.Defaulted;
             if (defaults != null && defaults.TryGetValue(owner, out var extra))
                 paths = paths == null ? extra : [.. paths, .. extra];

@@ -235,6 +235,7 @@ public sealed partial class CliApp
     private static object DescribeField(Field f) => new
     {
         f.No, f.Name, type = f.TypeName, f.JsonName, f.Comment, f.Default, f.Min, f.Max,
+        presence = f.Type is StructSchema or ArrayFieldType ? null : f.Presence.ToString().ToLowerInvariant(),
         f.MinLength, f.MaxLength, f.Unique, f.MinItems, f.MaxItems, f.Targets,
         layout = f.Type is ArrayFieldType ? (f.Layout ?? ArrayLayout.Columns).ToString().ToLowerInvariant() : null
     };

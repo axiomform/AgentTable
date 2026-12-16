@@ -29,6 +29,7 @@ internal static class ProtoJson
         json.WriteStartObject();
         foreach (var field in fields)
         {
+            if (field.Presence == FieldPresence.Optional && !values.ContainsKey(field.Name)) continue;
             json.WritePropertyName(field.JsonName);
             WriteValue(json, field.Type, values[field.Name]);
         }

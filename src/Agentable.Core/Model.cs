@@ -34,6 +34,7 @@ public sealed class ValidationErrors
 
 public enum ScalarType { Bool, Int, UInt, Long, ULong, Float, Double, String }
 public enum ArrayLayout { Columns, Sheet }
+public enum FieldPresence { Required, Optional }
 
 public abstract record FieldType(string Name);
 public sealed record ScalarFieldType(ScalarType Kind) : FieldType(Kind.ToString().ToLowerInvariant());
@@ -73,7 +74,7 @@ public sealed record Field(int No, string Name, FieldType Type, string? Comment 
     string? Default = null, string? Min = null, string? Max = null,
     int? MinLength = null, int? MaxLength = null, bool Unique = false,
     int? MinItems = null, int? MaxItems = null, ArrayLayout? Layout = null,
-    IReadOnlyList<string>? Targets = null)
+    IReadOnlyList<string>? Targets = null, FieldPresence Presence = FieldPresence.Required)
 {
     public string TypeName => Type.Name;
     public FieldType ElementType => Type is ArrayFieldType array ? array.Element : Type;
@@ -114,8 +115,8 @@ public sealed class TableSchema
         Targets = targets;
         Names.CheckTable(Name);
         ValidateFields(Fields, Reserved, true);
-        if (!Field.IsKeyType(Key.Scalar) || Key.Default != null)
-            throw new TableError("INVALID_INDEX", "The primary key must be an integer or string field without a default value", field: Index);
+        if (!Field.IsKeyType(Key.Scalar) || Key.Default != null || Key.Presence != FieldPresence.Required)
+            throw new TableError("INVALID_INDEX", "The primary key must be a required integer or string without a default value", field: Index);
         Layout = LayoutCompiler.Compile(Fields.Where(f => f.Layout != ArrayLayout.Sheet).ToArray(), Index);
         Details = Fields.Where(f => f.Layout == ArrayLayout.Sheet).ToDictionary(f => f.Name, f => new DetailSchema(f));
         Columns = Layout.Columns.Concat(Details.Values.SelectMany(d => d.Columns)).ToArray();
@@ -142,6 +143,8 @@ public sealed class TableSchema
         {
             void Reject(string reason) => throw new TableError("CONSTRAINT", $"Invalid constraint on {field.Name} ({reason})",
                 field: field.Name);
+            if (field.Presence == FieldPresence.Optional && (field.Default != null || field.Type is StructSchema or ArrayFieldType))
+                Reject("optional applies only to scalar or enum fields without a default");
             if (field.Unique && (!table || field.Type is ArrayFieldType or StructSchema))
                 Reject("unique applies only to top-level scalar or enum fields");
             if (field.Type is ArrayFieldType)

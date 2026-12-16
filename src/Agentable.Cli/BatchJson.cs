@@ -71,16 +71,26 @@ internal static class BatchJson
             throw new TableError("BATCH", "Each operation must be an object with a string op");
         var hasKey = edit.TryGetProperty("key", out var key);
         var hasSet = edit.TryGetProperty("set", out var set);
+        var hasClear = edit.TryGetProperty("clear", out var clear);
         var count = edit.GetPropertyCount();
         return op.GetString() switch
         {
             "add" when count == 2 && hasSet => new RowEdit.Add(Values()),
-            "update" when count == 3 && hasSet && hasKey => new RowEdit.Update(Key(), Values()),
+            "update" when hasKey && (hasSet || hasClear) && count == 2 + (hasSet ? 1 : 0) + (hasClear ? 1 : 0) =>
+                new RowEdit.Update(Key(), hasSet ? Values() : new Dictionary<string, string>(), hasClear ? Paths() : null),
             "delete" when count == 2 && hasKey => new RowEdit.Delete(Key()),
-            _ => throw new TableError("BATCH", "Expected add with set, update with key and set, or delete with key")
+            _ => throw new TableError("BATCH", "Expected add with set, update with key and set or clear, or delete with key")
         };
 
         string Key() => Assignments.JsonScalar(schema.Key, key, schema.Index);
+
+        string[] Paths()
+        {
+            if (clear.ValueKind != JsonValueKind.Array || clear.GetArrayLength() == 0)
+                throw new TableError("BATCH", "Expected a nonempty clear array");
+            return clear.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } path
+                ? path : throw new TableError("BATCH", "Expected a nonempty path in clear")).ToArray();
+        }
 
         Dictionary<string, string> Values()
         {

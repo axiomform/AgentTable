@@ -323,7 +323,8 @@ public sealed class Workspace
         => Apply(name, [new RowEdit.Add(values)], dryRun, ifMatch);
 
     public RowWrite Update(string name, string key, IReadOnlyDictionary<string, string> values,
-        bool dryRun = false, string? ifMatch = null) => Apply(name, [new RowEdit.Update(key, values)], dryRun, ifMatch);
+        bool dryRun = false, string? ifMatch = null, IReadOnlyList<string>? clear = null) =>
+        Apply(name, [new RowEdit.Update(key, values, clear)], dryRun, ifMatch);
 
     public RowWrite Delete(string name, string key, bool dryRun = false, string? ifMatch = null)
         => Apply(name, [new RowEdit.Delete(key)], dryRun, ifMatch);

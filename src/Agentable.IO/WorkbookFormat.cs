@@ -151,6 +151,7 @@ internal static class WorkbookFormat
         note.Author = "Agentable";
         var lines = new List<string> { $"{field.Name}  {identity}  {field.TypeName}", field.Comment ?? "",
             key && sheet.Name == "Data" ? "Primary key" : field.Default != null ? "Default " + field.Default :
+                field.Presence == FieldPresence.Optional ? "Optional" :
                 title.Contains('[') ? "Required in populated elements" : "Required" };
         if (field.Min != null || field.Max != null) lines.Add($"Range [{field.Min}, {field.Max}]");
         if (field.MinLength != null || field.MaxLength != null) lines.Add($"Length [{field.MinLength}, {field.MaxLength}]");
@@ -182,7 +183,7 @@ internal static class WorkbookFormat
 
         var rule = sheet.Range(2, col, XLHelper.MaxRowNumber, col).CreateDataValidation();
         rule.ShowErrorMessage = true;
-        rule.IgnoreBlanks = field.Default != null || field.Name.Contains('[');
+        rule.IgnoreBlanks = field.Presence == FieldPresence.Optional || field.Default != null || field.Name.Contains('[');
         if (field.Scalar == ScalarType.Bool || choices != null)
         {
             rule.List($"\"{choices ?? "TRUE,FALSE"}\"", true);
