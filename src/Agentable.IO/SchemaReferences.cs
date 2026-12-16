@@ -9,6 +9,7 @@ public sealed partial class SchemaDocuments
     private sealed record Link(XElement Target, int Start, int Length);
     private sealed record Use(string Original, List<Link> Links);
     private readonly Dictionary<XAttribute, Use> uses = [];
+    private readonly HashSet<XElement> removedTypes = [];
     private readonly Dictionary<(XElement Owner, string Name), XElement> members = [];
 
     public SchemaReference[] References(SchemaOwner owner, string? member)
@@ -97,11 +98,17 @@ public sealed partial class SchemaDocuments
     {
         foreach (var (attribute, use) in uses)
         {
-            if (attribute.Document == null || attribute.Value != use.Original) continue;
+            if (attribute.Document == null || attribute.Value != use.Original ||
+                removedTypes.Contains(attribute.Document.Root!)) continue;
             var value = use.Original;
             foreach (var link in use.Links.OrderByDescending(l => l.Start))
+            {
+                if (removedTypes.Contains(link.Target))
+                    throw new TableError("UNKNOWN_TYPE", $"Cannot drop type {Name(link.Target)} while it is used by {Subject(attribute.Parent!)}",
+                        FileOf(attribute).Path, $"L{((IXmlLineInfo)attribute).LineNumber}");
                 if (renamed.TryGetValue(link.Target, out var name))
                     value = value.Remove(link.Start, link.Length).Insert(link.Start, name);
+            }
             if (value == use.Original) continue;
             changes.Add(new("reference.update", FileOf(attribute).Path,
                 $"{Subject(attribute.Parent!)}@{attribute.Name}", use.Original, value));

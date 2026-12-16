@@ -6,9 +6,9 @@ using Agentable.Core;
 
 namespace Agentable.Tests;
 
-public sealed class SchemaCliTests : CliWorkspace
+public abstract class SchemaCliWorkspace : CliWorkspace
 {
-    private JsonElement Change(params string[] args)
+    protected JsonElement Change(params string[] args)
     {
         var before = Snapshot();
         var plan = Invoke(0, ["schema", .. args, "--dry-run"]);
@@ -23,7 +23,7 @@ public sealed class SchemaCliTests : CliWorkspace
         return result;
     }
 
-    private JsonElement Batch(string json, int code = 0)
+    protected JsonElement Batch(string json, int code = 0)
     {
         var before = Snapshot();
         var preview = Pipe(json, code, "schema", "apply", "--stdin", "--dry-run");
@@ -33,6 +33,10 @@ public sealed class SchemaCliTests : CliWorkspace
         return Pipe(json, 0, "schema", "apply", "--stdin", "--if-match", token).GetProperty("data");
     }
 
+}
+
+public sealed class SchemaCliTests : SchemaCliWorkspace
+{
     [Fact]
     public void FieldCommandsPreserveIdentityAndDistinguishEmptyDefaultsFromAbsence()
     {

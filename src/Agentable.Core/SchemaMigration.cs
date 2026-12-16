@@ -10,6 +10,8 @@ public sealed class SchemaMigration(IReadOnlyList<SchemaEdit> edits, IReadOnlyLi
         .Where(e => e.Action == SchemaAction.Rename).ToDictionary(e => (e.Owner, e.Name), e => e.To!);
     private readonly HashSet<(SchemaOwner Owner, string Name)> promoted = edits.OfType<FieldEdit>()
         .Where(e => e.Promote).Select(e => (e.Owner, e.Name)).ToHashSet();
+    private readonly HashSet<(SchemaOwner Owner, string Name)> removals = edits.OfType<FieldEdit>()
+        .Where(e => e.Action == SchemaAction.Drop || e.Drop).Select(e => (e.Owner, e.Name)).ToHashSet();
     private readonly Dictionary<(SchemaOwner Owner, string Name), string> literals =
         fills.ToDictionary(f => (f.Owner, f.Name), f => f.Literal);
 
@@ -77,6 +79,8 @@ public sealed class SchemaMigration(IReadOnlyList<SchemaEdit> edits, IReadOnlyLi
             var name = Destination(table, column);
             if (!target.ByName.TryGetValue(name, out var next))
             {
+                if (!Parts(table, column).Any(p => removals.Contains((p.Owner, p.Part.Name))))
+                    throw new TableError("MIGRATION", $"Removing '{column.Name}' requires an explicit drop", field: column.Name);
                 drop.Add(column.Name);
                 continue;
             }
@@ -92,8 +96,21 @@ public sealed class SchemaMigration(IReadOnlyList<SchemaEdit> edits, IReadOnlyLi
 
         var added = target.Columns.Where(c => remaining.Contains(c.Name)).ToArray();
         Dictionary<string, string> fill = [];
+        HashSet<string> existing = [];
+        if (literals.Count > 0)
+            foreach (var column in source.Columns)
+            {
+                var numbers = column.Binding.NumberPath;
+                for (int i = 0; i < numbers.Length; i++)
+                    if (numbers[i] == ']') existing.Add(numbers[..(i + 1)]);
+            }
         foreach (var column in added)
         {
+            // A concurrent capacity increase introduces slots that did not exist in
+            // the original sheet. A member fill cannot populate any of those slots.
+            var numbers = column.Binding.NumberPath;
+            var end = numbers.LastIndexOf(']');
+            if (end >= 0 && !existing.Contains(numbers[..(end + 1)])) continue;
             var leaf = Parts(table, column).Last();
             if (literals.TryGetValue((leaf.Owner, leaf.Part.Name), out var value)) fill.Add(column.Name, value);
         }

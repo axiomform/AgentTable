@@ -76,7 +76,7 @@ public sealed partial class SchemaDocuments
         return Xml(reserved);
     }
 
-    private static void PatchField(XElement field, FieldEdit edit)
+    private void PatchField(XElement field, FieldEdit edit)
     {
         var seen = new HashSet<string>();
         foreach (var name in edit.Unset ?? [])
@@ -90,6 +90,7 @@ public sealed partial class SchemaDocuments
             {
                 if (!FieldEdit.Attributes.Contains(name) || !seen.Add(name))
                     throw Invalid($"Unknown or overlapping field attribute '{name}'");
+                if (field.Attribute(name) is { } original) uses.Remove(original);
                 field.SetAttributeValue(name, XmlConvert.VerifyXmlChars(value));
             }
         if (seen.Count == 0) throw Invalid("Specify set or unset attributes");
@@ -165,6 +166,7 @@ public sealed partial class SchemaDocuments
                 renamed.Add(type, edit.To);
                 break;
             case SchemaAction.Drop:
+                removedTypes.Add(type);
                 if (table == null) sources.Remove(file);
                 else Remove(type);
                 break;

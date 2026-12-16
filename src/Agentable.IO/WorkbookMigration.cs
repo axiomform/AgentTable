@@ -156,6 +156,8 @@ public sealed partial class Workbook
         var old = sourceNames.SelectMany(name => Slots(Layout.Bindings[name], columns[name])).ToLookup(s => s.Path);
         return fields.SelectMany((field, i) => Slots(schema.ByName[field.Name].Binding, i))
             .GroupBy(s => s.Path).Where(g => old.Contains(g.Key))
+            // Mask absent inner members before checking if an outer element disappeared.
+            .OrderByDescending(g => g.Key.Length)
             .Select(g => new ArraySlot(old[g.Key].First().Name, old[g.Key].Select(s => s.Column).ToArray(),
                 g.Select(s => s.Column).ToArray())).ToArray();
 
