@@ -1,5 +1,5 @@
 <struct name="ItemStack" comment="Reusable item and quantity">
-  <field no="1" name="item_id" type="int" min="1" />
+  <field no="1" name="item_id" type="int" min="1" ref="Item.id" />
   <field no="2" name="count" type="int" min="1" default="1" />
   <field no="3" name="rarity" type="Rarity" default="UNSPECIFIED" />
   <reserved no="4" name="old_count" />

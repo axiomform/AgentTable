@@ -1,0 +1,6 @@
+<rules name="Resource">
+  <uniqueAcross>
+    <field ref="Item.id" />
+    <field ref="Stage.id" />
+  </uniqueAcross>
+</rules>

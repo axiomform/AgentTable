@@ -30,6 +30,12 @@ try {
     & $cli -w $work schema create Monster --dir Encounters --field id:int --field level:uint `
         --field skill_id:int --field reward:ItemStack --field total_exp:ulong
     & $cli -w $work schema create Skill --dir Encounters --field id:int --field name:string
+    $rules = & $cli -w $work --json schema rules | ConvertFrom-Json
+    $stageSchema = & $cli -w $work --json schema show Stage | ConvertFrom-Json
+    if ($rules.data[0].rules[0].type -cne 'uniqueAcross' -or $stageSchema.data.rules.Count -ne 3 -or
+        $stageSchema.data.fields[9].presence -cne 'optional' -or $stageSchema.data.fields[9].ref -cne 'Stage.id') {
+        throw 'Expected global rules, table rules and an optional reference.'
+    }
     & $cli -w $work xlsx create --all
     & $cli -w $work row add Monster --set id=101 --set level=2 --set skill_id=7 `
         --set reward.item_id=1001 --set total_exp=9007199254740993
@@ -41,11 +47,18 @@ try {
     if ($applied.data.impact.added -ne 1 -or !(Test-Path -LiteralPath $applied.data.backup)) {
         throw 'Expected a single backed-up skill edit.'
     }
-    & $cli -w $work row add Stage --set id=42 --set 'cost={"item_id":1001}' --set 'enemy_ids=[101,102]' `
+    & $cli -w $work row add Stage --set id=42 --set next_id=42 --set repeatable=false `
+        --set 'cost={"item_id":1001}' --set 'enemy_ids=[101,102]' `
         --set 'rewards=[{"item_id":1002,"count":5,"rarity":"RARE"},{"item_id":1001}]' `
         --set 'info.bonus_ids=["18446744073709551615"]' --set 'tiers=["COMMON","RARE"]' `
         --set 'drops=[{"item_id":1002,"count":7,"rarity":"RARE"}]' --set 'tags=["first","last"]'
-    & $cli -w $work row update Stage --key 42 --set 'rewards[0].count=7' --set 'drops[1].item_id=1001'
+    $update = @('row', 'update', 'Stage', '--key', '42', '--clear', 'next_id',
+        '--set', 'rewards[0].count=7', '--set', 'drops[1].item_id=1001')
+    $plan = & $cli -w $work --json @update --dry-run | ConvertFrom-Json
+    $saved = & $cli -w $work --json @update --if-match $plan.data.revision | ConvertFrom-Json
+    if ($saved.data.before.next_id -ne 42 -or $saved.data.after.PSObject.Properties['next_id']) {
+        throw 'Clearing an optional value must remove it from the row.'
+    }
 
     $before = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
     $count = & $cli -w $work --json row count Monster | ConvertFrom-Json

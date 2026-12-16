@@ -1,6 +1,6 @@
 # Agentable development guidelines
 
-Agentable is a .NET 10 tool for configuration tables. Read [docs/v1.md](docs/v1.md) first. See [V2](docs/v2.md) for structured types and [V3](docs/v3.md) for workspace settings and export targets. The workspace directory and the CLI process's current directory are independent.
+Agentable is a .NET 10 tool for configuration tables. Read [docs/v1.md](docs/v1.md) first. See [V2](docs/v2.md) for structured types, [V3](docs/v3.md) for workspace settings and export targets, and [V4](docs/v4.md) for presence and validation rules. The workspace directory and the CLI process's current directory are independent.
 
 Before editing a file, read the applicable `AGENTS.md` files from the repository root through its directory. For changes across modules, check each affected path. Local instructions cover [workbook IO](src/Agentable.IO/AGENTS.md), [generation](src/Agentable.Generator/AGENTS.md) and [tests](tests/AGENTS.md).
 

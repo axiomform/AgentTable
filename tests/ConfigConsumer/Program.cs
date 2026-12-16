@@ -32,6 +32,8 @@ if (monster.TotalExp != 9_007_199_254_740_993UL || level.BonusRate != 1.25f || s
     throw new InvalidDataException("The consumer read unexpected lookup values or default presence.");
 
 var stage = stages[42];
+if (stage.HasNextId || !stage.HasRepeatable || stage.Repeatable)
+    throw new InvalidDataException("Expected a missing next ID and an explicit false flag.");
 ItemStack cost = stage.Cost;
 if (!cost.Equals(monster.Reward) || !cost.HasCount || cost.Count != 1 || !cost.HasRarity ||
     cost.Rarity != Rarity.Unspecified || !stage.EnemyIds.SequenceEqual([101, 102]) || stage.Rewards.Count != 2 ||
@@ -49,4 +51,4 @@ if (StageRow.Descriptor.FullName != "game.config.StageRow" ||
         : icon != null || !Equals(weight?.Accessor.GetValue(stage.Drops[0]), 20)))
     throw new InvalidDataException($"Unexpected protocol or data for {args[1]}.");
 
-Console.WriteLine($"Verified {args[1]} fields, five tables, nine rows, shared types, enum presence and ProtoJSON round trips.");
+Console.WriteLine($"Verified {args[1]} fields, five tables, nine rows, shared types, optional values and ProtoJSON round trips.");

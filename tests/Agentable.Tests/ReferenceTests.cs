@@ -424,4 +424,53 @@ public sealed class ReferenceTests : CliWorkspace
             Unchanged(before);
         }
     }
+
+    [Fact]
+    public void SameLengthPeerChangeBlocksConditionalEditsAndInFlightPublication()
+    {
+        var ws = Create("""<field no="2" name="item_id" type="int" ref="Item.id"/>""");
+        var add = new Dictionary<string, string> { ["id"] = "1", ["item_id"] = "10" };
+        var preview = ws.Add("Shop", add, true);
+        var xml = new SchemaXml();
+        var schema = xml.Load(OtherXml);
+        var snapshot = xml.Snapshot(OtherXml, schema, [(Xml, xml.Load(Xml), Xlsx)]);
+        using var stale = new Workbook(Shop, schema, snapshot, preview.Revision);
+
+        var bytes = File.ReadAllBytes(Xlsx);
+        bytes[^1] ^= 1;
+        File.WriteAllBytes(Xlsx, bytes);
+        var before = Snapshot();
+        Error("CONFLICT", () => new Workspace(Root).Add("Shop", add, false, preview.Revision));
+        Error("CONFLICT", () => stale.Save(Path.Combine(Root, ".agentable", "backups")));
+        Unchanged(before);
+    }
+
+    [Fact]
+    public void RekeyChecksIncomingValuesBeforeAnyWorkbookReplacement()
+    {
+        var ws = Create("""<field no="2" name="item_id" type="int" ref="Item.id"/>""");
+        ws.Add("Shop", new Dictionary<string, string> { ["id"] = "1", ["item_id"] = "10" });
+        File.WriteAllText(Xml, ItemXml.Replace("index=\"id\"", "index=\"new_id\"").Replace("</table>",
+            "<field no='3' name='new_id' type='int'/></table>"));
+        File.WriteAllText(OtherXml, File.ReadAllText(OtherXml).Replace("Item.id", "Item.new_id"));
+        ws = new Workspace(Root);
+        var before = Snapshot();
+        static Migration Rekey(string fill) => new()
+        {
+            Rekey = true, Add = ["new_id"], Fill = new Dictionary<string, string> { ["new_id"] = fill }
+        };
+        foreach (var preview in new[] { true, false })
+        {
+            var error = Error("REF_IN_USE", () => ws.Sync("Item", Rekey("11"), preview));
+            Assert.Equal(Shop, error.File);
+            Assert.Equal("Data!B2", error.Location);
+            Unchanged(before);
+        }
+        var plan = ws.Sync("Item", Rekey("10"), true);
+        Unchanged(before);
+        var applied = ws.Sync("Item", Rekey("10"), false, plan.Revision);
+        Assert.Equal(before[Xlsx], File.ReadAllBytes(applied.Backup!));
+        Assert.Equal(before[Shop], File.ReadAllBytes(Shop));
+        Assert.Empty(Workspace.Validate(Root).Errors);
+    }
 }
