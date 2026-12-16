@@ -1,5 +1,6 @@
 using Agentable.Core;
 using Agentable.IO;
+using System.Globalization;
 
 namespace Agentable.Application;
 
@@ -11,6 +12,8 @@ public sealed record ValidationReport(IReadOnlyList<TableSummary> Tables, IReadO
 public sealed class Workspace
 {
     private readonly Dictionary<string, TableSource> sources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SchemaXml schemas = new();
+    public IReadOnlyList<NamedType> SharedTypes => schemas.SharedNames.Select(schemas.ResolveShared).ToArray();
     private readonly string root;
     private string Backups => Path.Combine(root, ".agentable", "backups");
 
@@ -20,22 +23,44 @@ public sealed class Workspace
     {
         root = Path.GetFullPath(directory);
         if (!Directory.Exists(root)) throw new TableError("WORKSPACE", "Workspace directory does not exist", root);
-        foreach (var file in Discover(root).Order(StringComparer.Ordinal))
+        var files = Discover(root).Order(StringComparer.Ordinal).ToArray();
+        var reported = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in files.Where(f => !IsTable(f)))
+            Attempt(file, () => schemas.Register(file));
+        foreach (var name in schemas.SharedNames)
+            Attempt(name, () => schemas.ResolveShared(name));
+        foreach (var file in files.Where(IsTable))
         {
-            try
+            Attempt(file, () =>
             {
-                var schema = SchemaXml.Load(file);
+                var schema = schemas.Load(file);
+                CheckTypeConflicts(schema.Name, file);
                 var xlsx = Path.Combine(Path.GetDirectoryName(file)!, schema.Name + ".xlsx");
                 if (!sources.TryAdd(schema.Name, new(schema, file, xlsx)))
                     throw new TableError("DUPLICATE_TABLE", $"Table {schema.Name} is already defined in {sources[schema.Name].Xml}", file);
-            }
+            });
+        }
+
+        void Attempt(string file, Action action)
+        {
+            if (errors?.Full == true) return;
+            try { action(); }
             catch (Exception ex) when (errors != null && CanReport(ex))
             {
-                errors.Add(ex as TableError ?? new("IO", ex.Message, file));
-                if (errors.Full) break;
+                var error = ex as TableError ?? new("IO", ex.Message, file);
+                if (reported.Add(error.File ?? file)) errors.Add(error);
             }
         }
     }
+
+    private void CheckTypeConflicts(string name, string? file)
+    {
+        foreach (var suffix in new[] { "", "Row", "Table", "Reflection" })
+            if (schemas.SharedNames.Contains(name + suffix, StringComparer.OrdinalIgnoreCase))
+                throw new TableError("DUPLICATE_TYPE", $"Table {name} conflicts with shared type {name + suffix}", file);
+    }
+
+    private static bool IsTable(string path) => path.EndsWith(".table.xml", StringComparison.Ordinal);
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
         { ".agentable", ".git", "Generated" };
@@ -49,8 +74,9 @@ public sealed class Workspace
             {
                 foreach (var file in Discover(subdir.FullName)) yield return file;
             }
-            else if (entry is FileInfo && entry.Name.EndsWith(".table.xml", StringComparison.Ordinal)
-                     && !entry.Name.StartsWith("~$", StringComparison.Ordinal))
+            else if (entry is FileInfo && !entry.Name.StartsWith("~$", StringComparison.Ordinal)
+                     && (IsTable(entry.Name) || entry.Name.EndsWith(".struct.xml", StringComparison.Ordinal)
+                         || entry.Name.EndsWith(".enum.xml", StringComparison.Ordinal)))
                 yield return entry.FullName;
         }
     }
@@ -63,16 +89,18 @@ public sealed class Workspace
     public TableSource CreateSchema(string name, string dir, string index, string[] declarations)
     {
         Names.CheckTable(name);
+        CheckTypeConflicts(name, null);
         if (sources.ContainsKey(name)) throw new TableError("DUPLICATE_TABLE", $"Table {name} already exists");
         if (declarations.Length == 0) declarations = [$"{index}:int"];
         var fields = declarations.Select((spec, i) =>
         {
             var parts = spec.Split(':');
-            if (parts.Length != 2) throw new TableError("FIELD", $"Expected a field declaration in the form name:type, got '{spec}'");
-            return new Field(i + 1, parts[0], Scalars.TypeOf(parts[1]));
+            if (parts.Length == 2) return new Field(i + 1, parts[0], schemas.ResolveType(parts[1]));
+            if (parts.Length == 3 && int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var max))
+                return new Field(i + 1, parts[0], schemas.ResolveType(parts[1]), MaxItems: max);
+            throw new TableError("FIELD", $"Expected name:type or name:type[]:maxItems, got '{spec}'");
         }).ToArray();
-        var schema = new TableSchema(name, index, fields, []);
-        schema.Validate();
+        var schema = new TableSchema(name, index, fields, [], []);
         var folder = root;
         if (Path.IsPathRooted(dir)) throw new TableError("DIRECTORY", "--dir must be a relative path within the workspace");
         foreach (var part in dir.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
@@ -169,8 +197,8 @@ public sealed class Workspace
     {
         if (limit < 1) throw new TableError("LIMIT", "--limit must be a positive integer");
         var table = Read(name);
-        var filter = where.ToDictionary(x => x.Key, x => Scalars.Parse(table.Schema.GetField(x.Key), x.Value));
-        return table.Rows.Where(row => filter.All(f => Equals(f.Value, row.Values[f.Key]))).Take(limit).ToArray();
+        var filter = where.Select(pair => Assignments.Predicate(table.Schema.Layout, pair.Key, pair.Value)).ToArray();
+        return table.Rows.Where(row => filter.All(matches => matches(row))).Take(limit).ToArray();
     }
 
     private static DataRow Lookup(TableData data, string key)

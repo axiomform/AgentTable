@@ -2,16 +2,27 @@ syntax = "proto3";
 
 package config;
 
-option csharp_namespace = "Game.Config";
+{{ for dependency in imports }}import "{{ dependency }}.proto";
+{{ end }}{{ if imports.size > 0 }}
+{{ end }}option csharp_namespace = "Game.Config";
 
-{{ if comment }}// {{ comment }}
+{{ if table }}{{ if comment }}// {{ comment }}
 {{ end }}message {{ name }}Row {
-{{ for item in reserved }}  reserved {{ item.no }};
+{{ end }}{{ for definition in definitions }}{{ pad = definition.indent }}{{ if definition.comment }}{{ pad }}// {{ definition.comment }}
+{{ end }}{{ pad }}{{ definition.kind }} {{ definition.name }} {
+{{ for item in definition.reserved }}{{ pad }}  reserved {{ item.no }};
+{{ pad }}  reserved "{{ item.name }}";
+{{ end }}{{ for field in definition.fields }}{{ if field.comment }}{{ pad }}  // {{ field.comment }}
+{{ end }}{{ pad }}  {{ field.label }}{{ if field.type != "" }}{{ field.type }} {{ end }}{{ field.name }} = {{ field.no }};
+{{ end }}{{ pad }}}
+
+{{ end }}{{ if table }}{{ for item in reserved }}  reserved {{ item.no }};
   reserved "{{ item.name }}";
 {{ end }}{{ for field in fields }}{{ if field.comment }}  // {{ field.comment }}
-{{ end }}  optional {{ field.type }} {{ field.name }} = {{ field.no }};
+{{ end }}  {{ field.label }}{{ field.type }} {{ field.name }} = {{ field.no }};
 {{ end }}}
 
 message {{ name }}Table {
   repeated {{ name }}Row rows = 1;
 }
+{{ end }}

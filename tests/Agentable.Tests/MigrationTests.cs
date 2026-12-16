@@ -289,8 +289,8 @@ public sealed class MigrationTests : TestWorkspace
         Seed();
         var ws = Replace("name=\"price\" type=\"int\"", "name=\"price\" type=\"long\"");
         var change = Assert.Single(ws.Diff("Item").Changed);
-        Assert.Equal(new ColumnBinding("price", 3, ScalarType.Int, false), change.Before);
-        Assert.Equal(new ColumnBinding("price", 3, ScalarType.Long, false), change.After);
+        Assert.Equal(new ColumnBinding("price", "3", "int", false), change.Before);
+        Assert.Equal(new ColumnBinding("price", "3", "long", false), change.After);
         Error("SYNC_REQUIRED", () => ws.LoadAll());
         Error("MIGRATION", () => ws.Sync("Item", new() { Refresh = true }, false));
         ws.Sync("Item", new() { Convert = ["price"] }, false);

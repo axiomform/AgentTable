@@ -8,7 +8,6 @@ public static class ProtoJson
 {
     public static void Write(Stream stream, TableData table)
     {
-        var names = table.Schema.Fields.Select(f => (f.Name, f.JsonName)).ToArray();
         using var json = new Utf8JsonWriter(stream, new JsonWriterOptions
         {
             Indented = true,
@@ -18,28 +17,52 @@ public static class ProtoJson
         json.WriteStartObject();
         json.WriteStartArray("rows");
         foreach (var row in table.Rows)
-        {
-            json.WriteStartObject();
-            foreach (var (key, jsonName) in names)
-            {
-                var value = row.Values[key];
-                switch (value)
-                {
-                    case bool b: json.WriteBoolean(jsonName, b); break;
-                    case int i: json.WriteNumber(jsonName, i); break;
-                    case uint u: json.WriteNumber(jsonName, u); break;
-                    case float f: json.WriteNumber(jsonName, f); break;
-                    case double d: json.WriteNumber(jsonName, d); break;
-                    case string s: json.WriteString(jsonName, s); break;
-                    case long or ulong: json.WriteString(jsonName, Scalars.Text(value)); break;
-                    default: throw new TableError("PROTOJSON", $"Cannot write field {key} to ProtoJSON");
-                }
-            }
-            json.WriteEndObject();
-        }
+            WriteObject(json, table.Schema.Fields, row.Values);
         json.WriteEndArray();
         json.WriteEndObject();
         json.Flush();
         stream.WriteByte((byte)'\n');
+    }
+
+    private static void WriteObject(Utf8JsonWriter json, IReadOnlyList<Field> fields, IReadOnlyDictionary<string, object> values)
+    {
+        json.WriteStartObject();
+        foreach (var field in fields)
+        {
+            json.WritePropertyName(field.JsonName);
+            WriteValue(json, field.Type, values[field.Name]);
+        }
+        json.WriteEndObject();
+    }
+
+    private static void WriteValue(Utf8JsonWriter json, FieldType type, object value)
+    {
+        switch (type)
+        {
+            case ArrayFieldType array:
+                json.WriteStartArray();
+                foreach (var item in (object[])value) WriteValue(json, array.Element, item);
+                json.WriteEndArray();
+                break;
+            case StructSchema structure:
+                WriteObject(json, structure.Fields, (IReadOnlyDictionary<string, object>)value);
+                break;
+            case EnumSchema enumeration:
+                json.WriteStringValue(ProtoSchema.Symbol(enumeration, (string)value));
+                break;
+            default:
+                switch (value)
+                {
+                    case bool b: json.WriteBooleanValue(b); break;
+                    case int i: json.WriteNumberValue(i); break;
+                    case uint u: json.WriteNumberValue(u); break;
+                    case float f: json.WriteNumberValue(f); break;
+                    case double d: json.WriteNumberValue(d); break;
+                    case string s: json.WriteStringValue(s); break;
+                    case long or ulong: json.WriteStringValue(Scalars.Text(value)); break;
+                    default: throw new TableError("PROTOJSON", $"Cannot write {type.Name} to ProtoJSON");
+                }
+                break;
+        }
     }
 }

@@ -18,6 +18,7 @@ Use the [V1 acceptance criteria](v1.md#acceptance-criteria) to select regression
 | Change | Coverage to review |
 |---|---|
 | Discovery, XML, scalars or constraints | [WorkspaceTests](../tests/Agentable.Tests/WorkspaceTests.cs) and [ValidationTests](../tests/Agentable.Tests/ValidationTests.cs) cover schema errors, cell locations and uniqueness. |
+| [V2 types and layouts](v2.md) | [TypeSchemaTests](../tests/Agentable.Tests/TypeSchemaTests.cs) and [CompositeTests](../tests/Agentable.Tests/CompositeTests.cs) cover scope, shared definitions, enums, arrays, physical signatures, defaults, migrations and nested output. |
 | Workbook reads, edits or replacement | [WorkspaceTests](../tests/Agentable.Tests/WorkspaceTests.cs) and [MigrationTests](../tests/Agentable.Tests/MigrationTests.cs) cover literal values, backups, locks and stale saves. |
 | Signatures or migration plans | [MigrationTests](../tests/Agentable.Tests/MigrationTests.cs) and [CliTests](../tests/Agentable.Tests/CliTests.cs) cover explicit operations, original coordinates and preview impact. |
 | Commands, CLI JSON or diagnostics | [CliTests](../tests/Agentable.Tests/CliTests.cs) and [ValidationTests](../tests/Agentable.Tests/ValidationTests.cs) cover arguments, output streams, exit codes, error order and limits. |
@@ -47,13 +48,13 @@ pwsh -File ./scripts/verify.ps1
 
 1. The script builds and tests in Release, packs the CLI, installs it from a temporary local feed and compares the installed assembly hash with the build.
 2. It copies [GameConfig](../examples/GameConfig) into a temporary directory and runs the installed tool from a separate working directory. The workspace, protocol output and JSON output use independent relative paths.
-3. It adds Monster and Skill to the copy, validates all four tables and generates both outputs. It compares workspace paths and file hashes before and after validation and generation, checks that no `AGENTS.md` appeared at the workspace root and verifies a 64-bit price in ProtoJSON.
+3. It copies the [type fixtures](../tests/ConfigConsumer/Schemas), adds Monster and Skill, validates five tables and generates both outputs. It compares workspace paths and file hashes before and after validation and generation, checks that no `AGENTS.md` appeared at the workspace root and verifies a 64-bit price in ProtoJSON.
 4. It runs the independent consumer and removes the temporary directory in a `finally` block.
 
 ## Independent consumer
 
 [ConfigConsumer](../tests/ConfigConsumer/ConfigConsumer.csproj) has no Agentable project references. It stays outside the solution because its build needs the actual `.proto` files. The script passes their directory as the `ProtocolDir` build property and the ProtoJSON directory as a runtime argument.
 
-The build compiles the generated schemas. At runtime, the [consumer](../tests/ConfigConsumer/Program.cs) uses Google.Protobuf to parse, format and reparse all eight rows. It checks message equality, default presence and expected values. It builds primary key dictionaries and resolves a monster's level, skill and reward. These lookups belong to the consumer.
+The build compiles the generated schemas, including the shared ItemStack and Rarity protocols. At runtime, the [consumer](../tests/ConfigConsumer/Program.cs) uses Google.Protobuf to parse, format and reparse all nine rows. It checks message equality, default presence, shared and local types, arrays and expected values. It builds primary key dictionaries and resolves a monster's level, skill and reward. These lookups belong to the consumer.
 
 `Agentable.Tests` and `ConfigConsumer` use the protoc bundled with the Grpc.Tools version in [Directory.Packages.props](../Directory.Packages.props). No global protoc is required. Production code leaves compilation to consumers. Check generated schemas with the consumer's toolchain for proto3 optional support and field naming rules. For example, protoc 3.21.12 rejected `sell_price` and `sellprice` together in earlier testing, while 35.1 accepted them.

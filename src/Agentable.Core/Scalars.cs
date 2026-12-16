@@ -6,7 +6,7 @@ public static class Scalars
 {
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
-    public static ScalarType TypeOf(string name) => name switch
+    public static ScalarType? TypeOf(string name) => name switch
     {
         "bool" => ScalarType.Bool,
         "int" => ScalarType.Int,
@@ -16,7 +16,7 @@ public static class Scalars
         "float" => ScalarType.Float,
         "double" => ScalarType.Double,
         "string" => ScalarType.String,
-        _ => throw new TableError("UNKNOWN_TYPE", $"Unsupported scalar type '{name}'")
+        _ => null
     };
 
     public static string Text(object value) => value switch
@@ -31,7 +31,12 @@ public static class Scalars
     {
         const NumberStyles integer = NumberStyles.AllowLeadingSign;
         const NumberStyles real = integer | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
-        return field.Type switch
+        if (field.Type is EnumSchema enumeration)
+        {
+            if (enumeration.Values.Any(v => v.Name == text)) return text;
+            throw new TableError("ENUM_VALUE", $"'{text}' is not a declared {enumeration.Name} value", field: field.Name);
+        }
+        return field.Scalar switch
         {
             ScalarType.String when text.Length <= 32767 => text,
             ScalarType.Bool when text.Equals("true", StringComparison.OrdinalIgnoreCase) => true,
@@ -48,9 +53,9 @@ public static class Scalars
 
     public static void ValidateConstraints(Field field)
     {
-        if (field.Type is ScalarType.String or ScalarType.Bool && (field.Min != null || field.Max != null))
+        if (field.Scalar is null or ScalarType.String or ScalarType.Bool && (field.Min != null || field.Max != null))
             throw Invalid("min and max apply only to numeric fields");
-        if (field.Type != ScalarType.String && (field.MinLength != null || field.MaxLength != null))
+        if (field.Scalar != ScalarType.String && (field.MinLength != null || field.MaxLength != null))
             throw Invalid("minLength and maxLength apply only to strings");
         if (field.MinLength < 0 || field.MaxLength < 0 || field.MinLength > field.MaxLength)
             throw Invalid("invalid string length range");

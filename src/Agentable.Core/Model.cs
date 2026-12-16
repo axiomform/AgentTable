@@ -33,38 +33,89 @@ public sealed class ValidationErrors
 
 public enum ScalarType { Bool, Int, UInt, Long, ULong, Float, Double, String }
 
-public sealed record Field(int No, string Name, ScalarType Type, string? Comment = null,
-    string? Default = null, string? Min = null, string? Max = null,
-    int? MinLength = null, int? MaxLength = null, bool Unique = false)
+public abstract record FieldType(string Name);
+public sealed record ScalarFieldType(ScalarType Kind) : FieldType(Kind.ToString().ToLowerInvariant());
+public sealed record ArrayFieldType(FieldType Element) : FieldType(Element.Name + "[]");
+public abstract record NamedType(string Name, IReadOnlyList<Reserved> Reserved, string? Comment, bool Shared)
+    : FieldType(Name);
+
+public sealed record StructSchema(string Name, IReadOnlyList<Field> Fields, IReadOnlyList<Reserved> Reserved,
+    string? Comment, bool Shared) : NamedType(Name, Reserved, Comment, Shared);
+
+public sealed record EnumValue(int No, string Name, string? Comment);
+
+public sealed record EnumSchema(string Name, IReadOnlyList<EnumValue> Values, IReadOnlyList<Reserved> Reserved,
+    string? Comment, bool Shared) : NamedType(Name, Reserved, Comment, Shared)
 {
-    public string TypeName => Type.ToString().ToLowerInvariant();
-    public string JsonName => Regex.Replace(Name, "_([a-z])", m => m.Groups[1].Value.ToUpperInvariant());
+    public void Validate()
+    {
+        if (Values.Count == 0 || Values[0].No != 0)
+            throw new TableError("ENUM_ZERO", $"The first value of {Name} must have number zero");
+        HashSet<int> numbers = [];
+        HashSet<string> names = [];
+        foreach (var (no, name) in Values.Select(v => (v.No, v.Name)).Concat(Reserved.Select(r => (r.No, r.Name))))
+        {
+            if (!numbers.Add(no) || !names.Add(name))
+                throw new TableError("ENUM_DUPLICATE", $"Duplicate or reserved number or name {no}, {name} in {Name}");
+            if (name.Length > 100 || !Regex.IsMatch(name, @"\A[A-Z][A-Z0-9]*(_[A-Z][A-Z0-9]*)*\z"))
+                throw new TableError("ENUM_NAME", $"Enum value '{name}' must use uppercase snake case");
+        }
+    }
+}
+
+public sealed record Field(int No, string Name, FieldType Type, string? Comment = null,
+    string? Default = null, string? Min = null, string? Max = null,
+    int? MinLength = null, int? MaxLength = null, bool Unique = false,
+    int? MinItems = null, int? MaxItems = null)
+{
+    public string TypeName => Type.Name;
+    public FieldType ElementType => Type is ArrayFieldType array ? array.Element : Type;
+    public ScalarType? Scalar => (Type as ScalarFieldType)?.Kind;
+    public string JsonName { get; } = Regex.Replace(Name, "_([a-z])", m => m.Groups[1].Value.ToUpperInvariant());
 
     public static bool IsValidNumber(int number) => number is >= 1 and <= 536870911 and not (>= 19000 and <= 19999);
-    public static bool IsKeyType(ScalarType type) =>
+    public static bool IsKeyType(ScalarType? type) =>
         type is ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong or ScalarType.String;
+
+    public Field AsElement() => this with { Type = ElementType, MinItems = null, MaxItems = null };
 }
 
 public sealed record Reserved(int No, string Name);
 
-public sealed record TableSchema(string Name, string Index, IReadOnlyList<Field> Fields,
-    IReadOnlyList<Reserved> Reserved, string? Comment = null)
+public sealed class TableSchema
 {
+    public string Name { get; }
+    public string Index { get; }
+    public IReadOnlyList<Field> Fields { get; }
+    public IReadOnlyList<Reserved> Reserved { get; }
+    public IReadOnlyList<NamedType> LocalTypes { get; }
+    public string? Comment { get; }
     public Field Key => GetField(Index);
+    public WorkbookLayout Layout { get; }
 
     public Field GetField(string name) => Fields.FirstOrDefault(f => f.Name == name)
         ?? throw new TableError("UNKNOWN_FIELD", $"Table {Name} has no field named {name}", field: name);
 
-    public void Validate()
+    public TableSchema(string name, string index, IReadOnlyList<Field> fields, IReadOnlyList<Reserved> reserved,
+        IReadOnlyList<NamedType> localTypes, string? comment = null)
     {
+        (Name, Index, Fields, Reserved, LocalTypes, Comment) = (name, index, fields, reserved, localTypes, comment);
         Names.CheckTable(Name);
-        if (Fields.Count is 0 or > 16384)
-            throw new TableError("SCHEMA_SIZE", "A table must contain between 1 and 16384 fields");
+        ValidateFields(Fields, Reserved, true);
+        if (!Field.IsKeyType(Key.Scalar) || Key.Default != null)
+            throw new TableError("INVALID_INDEX", "The primary key must be an integer or string field without a default value", field: Index);
+        Layout = LayoutCompiler.Compile(Fields, Index);
+    }
+
+    public static void ValidateFields(IReadOnlyList<Field> fields, IReadOnlyList<Reserved> reserved, bool table)
+    {
+        if (fields.Count is 0 or > LayoutCompiler.MaxColumns)
+            throw new TableError("SCHEMA_SIZE", "A table or struct must contain between 1 and 16384 fields");
 
         HashSet<int> numbers = [];
         HashSet<string> names = [];
-        foreach (var (no, name) in Fields.Select(f => (f.No, f.Name))
-                     .Concat(Reserved.Select(r => (r.No, r.Name))))
+        foreach (var (no, name) in fields.Select(f => (f.No, f.Name))
+                     .Concat(reserved.Select(r => (r.No, r.Name))))
         {
             if (!Field.IsValidNumber(no) || !numbers.Add(no))
                 throw new TableError("FIELD_NUMBER", $"Field number {no} is invalid, duplicated, or reserved", field: name);
@@ -72,11 +123,28 @@ public sealed record TableSchema(string Name, string Index, IReadOnlyList<Field>
             if (!names.Add(name))
                 throw new TableError("FIELD_NAME", $"Duplicate or reserved field name '{name}'", field: name);
         }
-        if (!Field.IsKeyType(Key.Type) || Key.Default != null)
-            throw new TableError("INVALID_INDEX", "The primary key must be an integer or string field without a default value", field: Index);
-
-        foreach (var field in Fields)
-            Scalars.ValidateConstraints(field);
+        foreach (var field in fields)
+        {
+            void Reject(string reason) => throw new TableError("CONSTRAINT", $"Invalid constraint on {field.Name} ({reason})",
+                field: field.Name);
+            if (field.Unique && (!table || field.Type is ArrayFieldType or StructSchema))
+                Reject("unique applies only to top-level scalar or enum fields");
+            if (field.Type is ArrayFieldType)
+            {
+                if (field.Default != null) Reject("arrays do not have a default literal");
+                if (field.MaxItems is null or <= 0 || field.MinItems < 0 || field.MinItems > field.MaxItems)
+                    Reject("arrays require a positive maxItems and 0 <= minItems <= maxItems");
+            }
+            else if (field.MinItems != null || field.MaxItems != null)
+                Reject("minItems and maxItems apply only to arrays");
+            if (field.ElementType is StructSchema)
+            {
+                if (field.Default != null || field.Min != null || field.Max != null ||
+                    field.MinLength != null || field.MaxLength != null)
+                    Reject("apply scalar constraints to struct members");
+            }
+            else Scalars.ValidateConstraints(field.AsElement());
+        }
     }
 }
 

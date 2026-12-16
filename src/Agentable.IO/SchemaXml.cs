@@ -5,9 +5,163 @@ using Agentable.Core;
 
 namespace Agentable.IO;
 
-public static class SchemaXml
+// Register shared definitions before binding references so discovery order never affects type lookup.
+public sealed class SchemaXml
 {
-    public static TableSchema Load(string path)
+    private sealed class Declaration(string path, XElement element)
+    {
+        public string Path { get; } = path;
+        public XElement Element { get; } = element;
+        public NamedType? Type { get; set; }
+        public bool Resolving { get; set; }
+    }
+
+    private readonly Dictionary<string, Declaration> shared = new(StringComparer.OrdinalIgnoreCase);
+
+    public void Register(string path)
+    {
+        Read(path, root =>
+        {
+            var kind = path.EndsWith(".struct.xml", StringComparison.Ordinal) ? "struct" : "enum";
+            var name = DefinitionName(root, path, kind);
+            RegisterDeclaration(shared, path, root, name);
+            return name;
+        });
+    }
+
+    public IEnumerable<string> SharedNames => shared.Keys;
+
+    public NamedType ResolveShared(string name) => Resolve(shared[name], null, 0);
+
+    private static void RegisterDeclaration(Dictionary<string, Declaration> declarations, string path,
+        XElement element, string name)
+    {
+        Names.CheckTable(name);
+        if (!declarations.TryAdd(name, new(path, element)))
+            throw new TableError("DUPLICATE_TYPE", $"Type {name} is already defined in {declarations[name].Path}",
+                path, Line(element));
+    }
+
+    public TableSchema Load(string path) => Read(path, root =>
+    {
+        var name = DefinitionName(root, path, "table");
+        Check(root, "name", "index", "comment");
+        Dictionary<string, Declaration> local = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in root.Elements().Where(n => n.Name == "struct" || n.Name == "enum"))
+        {
+            var type = Required(node, "name");
+            if (shared.ContainsKey(type))
+                throw new TableError("DUPLICATE_TYPE", $"Local type {type} conflicts with a shared definition", path, Line(node));
+            RegisterDeclaration(local, path, node, type);
+        }
+        var types = local.Values.Select(d => Resolve(d, local, 0)).ToArray();
+        var (fields, reserved) = Members(root, local, 0);
+        return new TableSchema(name, Required(root, "index"), fields, reserved, types, (string?)root.Attribute("comment"));
+    });
+
+    public FieldType ResolveType(string text) => ParseType(text, null, 0);
+
+    private FieldType ParseType(string text, Dictionary<string, Declaration>? local, int depth)
+    {
+        var array = text.EndsWith("[]", StringComparison.Ordinal);
+        var name = array ? text[..^2] : text;
+        FieldType type;
+        if (Scalars.TypeOf(name) is { } scalar) type = new ScalarFieldType(scalar);
+        else if (local != null && local.TryGetValue(name, out var declaration)) type = Resolve(declaration, local, depth);
+        else if (shared.TryGetValue(name, out declaration)) type = Resolve(declaration, null, depth);
+        else throw Unknown();
+        if (type.Name != name) throw Unknown();
+        return array ? new ArrayFieldType(type) : type;
+
+        TableError Unknown() => new("UNKNOWN_TYPE", $"Unknown field type '{text}'");
+    }
+
+    private NamedType Resolve(Declaration declaration, Dictionary<string, Declaration>? local, int depth)
+    {
+        if (declaration.Type != null) return declaration.Type;
+        var node = declaration.Element;
+        var name = Required(node, "name");
+        if (declaration.Resolving)
+            throw new TableError("TYPE_CYCLE", $"Recursive reference to {name}", declaration.Path, Line(node));
+        if (depth >= LayoutCompiler.MaxDepth)
+            throw new TableError("TYPE_DEPTH", $"Nesting exceeds {LayoutCompiler.MaxDepth} levels", declaration.Path, Line(node));
+        declaration.Resolving = true;
+        try
+        {
+            Check(node, "name", "comment");
+            var comment = (string?)node.Attribute("comment");
+            if (node.Name == "enum")
+            {
+                List<EnumValue> values = [];
+                List<Reserved> reserved = [];
+                foreach (var child in node.Elements())
+                {
+                    Leaf(child);
+                    if (child.Name == "value")
+                    {
+                        Check(child, "no", "name", "comment");
+                        values.Add(new(Number(child, "no"), Required(child, "name"), (string?)child.Attribute("comment")));
+                    }
+                    else if (child.Name == "reserved") reserved.Add(Reservation(child));
+                    else throw Bad(child, $"Unknown enum element {child.Name}");
+                }
+                var enumeration = new EnumSchema(name, values, reserved, comment, local == null);
+                enumeration.Validate();
+                declaration.Type = enumeration;
+            }
+            else
+            {
+                var (fields, reserved) = Members(node, local, depth + 1);
+                TableSchema.ValidateFields(fields, reserved, false);
+                declaration.Type = new StructSchema(name, fields, reserved, comment, local == null);
+            }
+            return declaration.Type;
+        }
+        catch (TableError ex) when (ex.File == null)
+        {
+            throw new TableError(ex.Code, ex.Message, declaration.Path, ex.Location ?? Line(node), ex.Field);
+        }
+        finally { declaration.Resolving = false; }
+    }
+
+    private (List<Field>, List<Reserved>) Members(XElement root, Dictionary<string, Declaration>? local, int depth)
+    {
+        List<Field> fields = [];
+        List<Reserved> reserved = [];
+        foreach (var node in root.Elements())
+        {
+            if (root.Name == "table" && (node.Name == "struct" || node.Name == "enum")) continue;
+            Leaf(node);
+            if (node.Name == "reserved") reserved.Add(Reservation(node));
+            else if (node.Name == "field")
+            {
+                Check(node, "no", "name", "type", "comment", "default", "min", "max", "minLength", "maxLength",
+                    "unique", "minItems", "maxItems");
+                var name = Required(node, "name");
+                try
+                {
+                    fields.Add(new Field(Number(node, "no"), name, ParseType(Required(node, "type"), local, depth),
+                        (string?)node.Attribute("comment"), (string?)node.Attribute("default"),
+                        (string?)node.Attribute("min"), (string?)node.Attribute("max"),
+                        OptionalNumber(node, "minLength"), OptionalNumber(node, "maxLength"),
+                        (string?)node.Attribute("unique") switch
+                        {
+                            null or "false" => false,
+                            "true" => true,
+                            _ => throw Bad(node, "The unique attribute must be true or false")
+                        }, OptionalNumber(node, "minItems"), OptionalNumber(node, "maxItems")));
+                }
+                catch (TableError ex) when (ex.File == null)
+                {
+                    throw new TableError(ex.Code, ex.Message, location: ex.Location ?? Line(node), field: name);
+                }
+            }
+            else throw Bad(node, $"Unknown element {node.Name}");
+        }
+        return (fields, reserved);
+    }
+
+    private static T Read<T>(string path, Func<XElement, T> parse)
     {
         try
         {
@@ -16,68 +170,60 @@ public static class SchemaXml
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null
             });
-            var root = XDocument.Load(input, LoadOptions.SetLineInfo).Root!;
-            if (root.Name != "table")
-                throw Bad(root, "The root element must be table");
-            Check(root, "name", "index", "comment");
-            var name = Required(root, "name");
-            if (Path.GetFileName(path) != name + ".table.xml")
-                throw Bad(root, $"The file must be named {name}.table.xml");
-
-            List<Field> fields = [];
-            List<Reserved> reserved = [];
-            foreach (var node in root.Elements())
-            {
-                if (node.HasElements)
-                    throw Bad(node, "Nested elements are not supported");
-                if (node.Name == "field")
-                {
-                    Check(node, "no", "name", "type", "comment", "default", "min", "max", "minLength", "maxLength", "unique");
-                    fields.Add(new Field(Number(node, "no"), Required(node, "name"),
-                        Scalars.TypeOf(Required(node, "type")), (string?)node.Attribute("comment"),
-                        (string?)node.Attribute("default"), (string?)node.Attribute("min"), (string?)node.Attribute("max"),
-                        OptionalNumber(node, "minLength"), OptionalNumber(node, "maxLength"),
-                        (string?)node.Attribute("unique") switch
-                        {
-                            null or "false" => false,
-                            "true" => true,
-                            _ => throw Bad(node, "The unique attribute must be true or false")
-                        }));
-                }
-                else if (node.Name == "reserved")
-                {
-                    Check(node, "no", "name");
-                    reserved.Add(new Reserved(Number(node, "no"), Required(node, "name")));
-                }
-                else throw Bad(node, $"Unknown element {node.Name}");
-            }
-            var table = new TableSchema(name, Required(root, "index"), fields, reserved, (string?)root.Attribute("comment"));
-            table.Validate();
-            return table;
+            return parse(XDocument.Load(input, LoadOptions.SetLineInfo).Root!);
         }
         catch (XmlException ex)
         {
             throw new TableError("XML", ex.Message, path, $"L{ex.LineNumber}");
         }
-        catch (TableError ex)
+        catch (TableError ex) when (ex.File == null)
         {
             throw new TableError(ex.Code, ex.Message, path, ex.Location, ex.Field);
         }
     }
 
+    private static string DefinitionName(XElement root, string path, string kind)
+    {
+        if (root.Name != kind) throw Bad(root, $"The root element must be {kind}");
+        var name = Required(root, "name");
+        if (Path.GetFileName(path) != $"{name}.{kind}.xml")
+            throw Bad(root, $"The file must be named {name}.{kind}.xml");
+        return name;
+    }
+
+    private static Reserved Reservation(XElement node)
+    {
+        Check(node, "no", "name");
+        return new(Number(node, "no"), Required(node, "name"));
+    }
+
     public static void Create(string path, TableSchema schema)
     {
-        schema.Validate();
         var root = new XElement("table", new XAttribute("name", schema.Name), new XAttribute("index", schema.Index),
-            Attr("comment", schema.Comment),
-            schema.Reserved.Select(r => new XElement("reserved", new XAttribute("no", r.No), new XAttribute("name", r.Name))),
-            schema.Fields.Select(f => new XElement("field", new XAttribute("no", f.No),
-                new XAttribute("name", f.Name), new XAttribute("type", f.TypeName), Attr("comment", f.Comment),
-                Attr("default", f.Default), Attr("min", f.Min), Attr("max", f.Max),
-                Attr("minLength", f.MinLength), Attr("maxLength", f.MaxLength), f.Unique ? Attr("unique", "true") : null)));
+            Attr("comment", schema.Comment), schema.LocalTypes.Select(Definition),
+            schema.Reserved.Select(Reserve), schema.Fields.Select(Member));
         using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
         new XDocument(root).Save(output);
+
+        static XElement Definition(NamedType type) => new(type is StructSchema ? "struct" : "enum",
+            new XAttribute("name", type.Name), Attr("comment", type.Comment), type.Reserved.Select(Reserve),
+            type is StructSchema s ? s.Fields.Select(Member) : ((EnumSchema)type).Values.Select(v =>
+                new XElement("value", new XAttribute("no", v.No), new XAttribute("name", v.Name), Attr("comment", v.Comment))));
+
+        static XElement Reserve(Reserved r) =>
+            new("reserved", new XAttribute("no", r.No), new XAttribute("name", r.Name));
+
+        static XElement Member(Field f) => new("field", new XAttribute("no", f.No),
+            new XAttribute("name", f.Name), new XAttribute("type", f.TypeName), Attr("comment", f.Comment),
+            Attr("default", f.Default), Attr("min", f.Min), Attr("max", f.Max),
+            Attr("minLength", f.MinLength), Attr("maxLength", f.MaxLength), f.Unique ? Attr("unique", "true") : null,
+            Attr("minItems", f.MinItems), Attr("maxItems", f.MaxItems));
         static XAttribute? Attr(string key, object? value) => value == null ? null : new(key, value);
+    }
+
+    private static void Leaf(XElement node)
+    {
+        if (node.HasElements) throw Bad(node, $"{node.Name} cannot contain child elements");
     }
 
     private static void Check(XElement node, params string[] attributes)
@@ -97,6 +243,6 @@ public static class SchemaXml
             ? n : throw Bad(node, $"{key} must be a nonnegative integer");
 
     private static int? OptionalNumber(XElement node, string key) => node.Attribute(key) == null ? null : Number(node, key);
-    private static TableError Bad(XElement element, string message) =>
-        new("XML", message, location: $"L{((IXmlLineInfo)element).LineNumber}");
+    private static string Line(XElement node) => $"L{((IXmlLineInfo)node).LineNumber}";
+    private static TableError Bad(XElement element, string message) => new("XML", message, location: Line(element));
 }

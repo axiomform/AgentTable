@@ -168,7 +168,7 @@ public sealed class CliApp
         var name = new Argument<string>("table");
         var dir = new Option<string>("--dir") { Description = "Subdirectory relative to the workspace" };
         var index = new Option<string>("--index") { Description = "Primary key field (default is id)" };
-        var field = Many("--field", "Declare a field as name:type. Fields are numbered in declaration order");
+        var field = Many("--field", "Declare name:type or name:type[]:maxItems. Fields are numbered in declaration order");
         Bind(group, new("create", "Create an XML schema") { name, dir, index, field }, (ws, p) =>
             ws.CreateSchema(p.GetValue(name)!, p.GetValue(dir) ?? ".", p.GetValue(index) ?? "id",
                 p.GetValue(field) ?? []).Xml);
@@ -183,29 +183,33 @@ public sealed class CliApp
                 schema.Index,
                 schema.Comment,
                 schema.Reserved,
-                fields = schema.Fields.Select(f => new
-                {
-                    f.No,
-                    f.Name,
-                    type = f.TypeName,
-                    f.JsonName,
-                    f.Comment,
-                    f.Default,
-                    f.Min,
-                    f.Max,
-                    f.MinLength,
-                    f.MaxLength,
-                    f.Unique
-                })
+                fields = schema.Fields.Select(DescribeField),
+                localTypes = schema.LocalTypes.Select(DescribeType),
+                columns = schema.Layout.Columns.Select(c => new { c.Name, c.Binding.NumberPath, type = c.Field.TypeName })
             };
         });
-        Bind(group, new("validate", "Validate XML schemas only"), (ws, _) => new { tables = ws.Tables.Count });
+        Bind(group, new("types", "List shared struct and enum definitions"), (ws, _) => ws.SharedTypes.Select(DescribeType));
+        Bind(group, new("validate", "Validate XML schemas only"), (ws, _) =>
+            new { tables = ws.Tables.Count, sharedTypes = ws.SharedTypes.Count });
     }
+
+    private static object DescribeField(Field f) => new
+    {
+        f.No, f.Name, type = f.TypeName, f.JsonName, f.Comment, f.Default, f.Min, f.Max,
+        f.MinLength, f.MaxLength, f.Unique, f.MinItems, f.MaxItems
+    };
+
+    private static object DescribeType(NamedType type) => new
+    {
+        type.Name, kind = type is StructSchema ? "struct" : "enum", type.Comment, type.Reserved,
+        fields = (type as StructSchema)?.Fields.Select(DescribeField),
+        values = (type as EnumSchema)?.Values
+    };
 
     private static object DescribeDiff(LayoutDiff diff)
     {
         static object Signature(ColumnBinding binding) =>
-            new { binding.No, type = binding.Type.ToString().ToLowerInvariant(), binding.IsKey };
+            new { binding.No, binding.NumberPath, type = binding.TypeName, binding.TypePath, binding.IsKey };
 
         return new
         {
@@ -213,7 +217,8 @@ public sealed class CliApp
             diff.BeforeOrder, diff.AfterOrder, diff.BeforeKey, diff.AfterKey,
             missing = diff.Missing.Select(f => new
             {
-                f.Name, f.No, type = f.TypeName, isKey = f.Name == diff.AfterKey, hasDefault = f.Default != null
+                f.Name, f.Binding.No, f.Binding.NumberPath, type = f.Field.TypeName,
+                isKey = f.Name == diff.AfterKey, hasDefault = f.Field.Default != null
             }),
             extra = diff.Extra.Select(f => new
             {
@@ -278,8 +283,8 @@ public sealed class CliApp
         root.Add(group);
         var name = new Argument<string>("table");
         var key = Required("--key", "Primary key value");
-        var set = Many("--set", "Set a literal field value using name=value", true);
-        var where = Many("--where", "Match name=value exactly. All conditions must match");
+        var set = Many("--set", "Set path=value. Use JSON for a whole struct or array", true);
+        var where = Many("--where", "Match a scalar or enum path=value exactly. All conditions must match");
         var limit = new Option<int>("--limit") { Description = "Maximum number of rows to return", DefaultValueFactory = _ => 100 };
         Bind(group, new("add", "Add a row") { name, set },
             (ws, p) => ws.Add(p.GetValue(name)!, Pairs(p, set)));

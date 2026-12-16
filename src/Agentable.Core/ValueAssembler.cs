@@ -1,0 +1,102 @@
+namespace Agentable.Core;
+
+public readonly record struct CellInput(string? Text, TableError? Error = null)
+{
+    public bool Empty => Error == null && string.IsNullOrEmpty(Text);
+}
+
+// One assembler per worksheet. Positions refer to schema order and are mapped back to source cells by IO.
+public sealed class ValueAssembler(WorkbookLayout layout)
+{
+    private readonly Dictionary<string, Dictionary<object, int>> unique = layout.Columns
+        .Where(c => c.Binding.IsKey || c.Field.Unique).ToDictionary(c => c.Name, _ => new Dictionary<object, int>());
+
+    public long DefaultedCells { get; private set; }
+
+    public DataRow? Read(int row, CellInput[] cells, Func<int, TableError, bool> report)
+    {
+        var valid = true;
+        var stop = false;
+        var values = ReadMembers(layout.Roots);
+        return valid ? new DataRow(row, values) : null;
+
+        void Reject(int position, TableError error)
+        {
+            valid = false;
+            stop = report(position, error);
+        }
+
+        Dictionary<string, object> ReadMembers(IReadOnlyList<ValueNode> members)
+        {
+            var result = new Dictionary<string, object>(members.Count);
+            foreach (var member in members)
+            {
+                if (stop) break;
+                var value = ReadNode(member);
+                if (value != null) result.Add(member.Field.Name, value);
+            }
+            return result;
+        }
+
+        object? ReadNode(ValueNode node)
+        {
+            if (node.Field.Type is StructSchema) return ReadMembers(node.Children);
+            if (node.Field.Type is ArrayFieldType)
+            {
+                // Determine presence from the original cells before considering any member defaults.
+                int length = node.Children.Count;
+                while (length > 0 && Empty(node.Children[length - 1])) length--;
+                if (length < node.Field.MinItems)
+                    Reject(node.Children[length].Start, new("ARRAY_LENGTH",
+                        $"Array {node.Path} requires at least {node.Field.MinItems} items, got {length}"));
+                List<object> items = new(length);
+                for (int i = 0; i < length && !stop; i++)
+                {
+                    var element = node.Children[i];
+                    if (Empty(element))
+                        Reject(element.Start, new("ARRAY_GAP", $"Missing {element.Path} before a populated element"));
+                    else if (ReadNode(element) is { } value) items.Add(value);
+                }
+                return items.ToArray();
+            }
+
+            var cell = cells[node.Start];
+            var column = layout.Columns[node.Start];
+            if (cell.Error != null)
+            {
+                Reject(node.Start, cell.Error);
+                return null;
+            }
+            try
+            {
+                var value = Scalars.Read(column.Field, cell.Text);
+                if (cell.Empty) DefaultedCells++;
+                if (column.Binding.IsKey && value is string key && string.IsNullOrWhiteSpace(key))
+                    throw new TableError("REQUIRED", "The primary key cannot be blank");
+                if (unique.TryGetValue(column.Name, out var seen) && !seen.TryAdd(value, row))
+                    throw new TableError("DUPLICATE", $"Value '{value}' for field {column.Name} duplicates the value in row {seen[value]}");
+                return value;
+            }
+            catch (TableError error)
+            {
+                Reject(node.Start, error);
+                return null;
+            }
+        }
+
+        bool Empty(ValueNode node)
+        {
+            for (int i = node.Start; i < node.Start + node.Width; i++)
+                if (!cells[i].Empty) return false;
+            return true;
+        }
+    }
+
+    public static bool Equal(object left, object right) => (left, right) switch
+    {
+        (IReadOnlyDictionary<string, object> a, IReadOnlyDictionary<string, object> b) =>
+            a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var other) && Equal(pair.Value, other)),
+        (object[] a, object[] b) => a.Length == b.Length && a.Zip(b).All(pair => Equal(pair.First, pair.Second)),
+        _ => Equals(left, right)
+    };
+}

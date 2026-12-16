@@ -10,6 +10,23 @@ namespace Agentable.Tests;
 public sealed class GeneratorTests : TestWorkspace
 {
     [Fact]
+    public void ConflictingEnumSymbolsCannotBePublished()
+    {
+        File.WriteAllText(Xml, """
+            <table name="Item" index="id">
+              <enum name="ItemKind"><value no="0" name="UNKNOWN"/></enum>
+              <enum name="Item"><value no="0" name="KIND_UNKNOWN"/></enum>
+              <field no="1" name="id" type="int"/>
+            </table>
+            """);
+        var ws = new Workspace(Root);
+        ws.CreateWorkbook("Item");
+        var dir = Path.Combine(Root, "out");
+        Error("PROTO_NAME", () => ConfigGenerator.Generate(ws.LoadAll(), dir, dir));
+        Assert.False(Directory.Exists(dir));
+    }
+
+    [Fact]
     public void ScribanSchemaAndJsonMatchCompiledContract()
     {
         File.WriteAllText(Path.Combine(Root, "Example.table.xml"), """

@@ -1,0 +1,6 @@
+<enum name="Rarity">
+  <value no="0" name="UNSPECIFIED" />
+  <value no="1" name="COMMON" />
+  <value no="2" name="RARE" />
+  <reserved no="3" name="OBSOLETE" />
+</enum>

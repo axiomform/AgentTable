@@ -22,17 +22,22 @@ try {
     $work = '../Game Config'
     $proto = '../client/Protocol'
     $json = '../server/Live Data'
+    Copy-Item -LiteralPath (Join-Path $root 'tests/ConfigConsumer/Schemas') -Destination "$work/Stages" -Recurse
     & $cli -w $work schema create Monster --dir Encounters --field id:int --field level:uint `
-        --field skill_id:int --field reward_item_id:int --field total_exp:ulong
+        --field skill_id:int --field reward:ItemStack --field total_exp:ulong
     & $cli -w $work schema create Skill --dir Encounters --field id:int --field name:string
     & $cli -w $work xlsx create --all
     & $cli -w $work row add Monster --set id=101 --set level=2 --set skill_id=7 `
-        --set reward_item_id=1001 --set total_exp=9007199254740993
+        --set reward.item_id=1001 --set total_exp=9007199254740993
     & $cli -w $work row add Skill --set id=7 --set name=Echo
+    & $cli -w $work row add Stage --set id=42 --set 'cost={"item_id":1001}' --set 'enemy_ids=[101,102]' `
+        --set 'rewards=[{"item_id":1002,"count":5,"rarity":"RARE"},{"item_id":1001}]' `
+        --set 'info.bonus_ids=[18446744073709551615]' --set 'tiers=["COMMON","RARE"]'
+    & $cli -w $work row update Stage --key 42 --set 'rewards[0].count=7'
 
     $before = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
     $validation = & $cli -w $work --json validate --all-errors --max-errors 100 | ConvertFrom-Json
-    if (!$validation.success -or $validation.data.Count -ne 4) { throw 'Expected four validated tables.' }
+    if (!$validation.success -or $validation.data.Count -ne 5) { throw 'Expected five validated tables.' }
     & $cli -w $work generate --proto-out $proto --json-out $json
     $after = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
     if (Compare-Object $before $after -Property Path,Hash) { throw 'Validation or generation changed the workspace.' }

@@ -1,12 +1,5 @@
 namespace Agentable.Core;
 
-// Signatures are evidence of the last explicit sync, never a source of data types for generation.
-public sealed record ColumnBinding(string Name, int No, ScalarType Type, bool IsKey)
-{
-    public static ColumnBinding From(TableSchema table, Field field) =>
-        new(field.Name, field.No, field.Type, table.Index == field.Name);
-}
-
 public sealed record Migration
 {
     public string[] Add { get; init; } = [];
@@ -24,17 +17,16 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
 {
     public LayoutDiff Compare(TableSchema table)
     {
-        var names = table.Fields.Select(f => f.Name).ToArray();
-        var missing = table.Fields.ExceptBy(Headers, f => f.Name).ToArray();
-        var reserved = table.Reserved.ToHashSet();
+        var names = table.Layout.Columns.Select(f => f.Name).ToArray();
+        var missing = table.Layout.Columns.ExceptBy(Headers, f => f.Name).ToArray();
         var extra = Headers.Except(names).Select(name =>
         {
             var old = Bindings.GetValueOrDefault(name);
-            return new ExtraColumn(name, old, old == null ? null : reserved.Contains(new Reserved(old.No, name)));
+            return new ExtraColumn(name, old, old?.CanDrop(table));
         }).ToArray();
-        var changed = table.Fields.Where(f => Bindings.TryGetValue(f.Name, out var previous)
-            && previous != ColumnBinding.From(table, f))
-            .Select(f => new SignatureChange(Bindings[f.Name], ColumnBinding.From(table, f))).ToArray();
+        var changed = table.Layout.Columns.Where(f => Bindings.TryGetValue(f.Name, out var previous)
+            && previous != f.Binding)
+            .Select(f => new SignatureChange(Bindings[f.Name], f.Binding)).ToArray();
         return new(missing, extra, changed, Headers, names,
             Bindings.Values.SingleOrDefault(b => b.IsKey)?.Name, table.Index, Bindings.Count > 0);
     }
@@ -51,25 +43,33 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
             && !request.Reorder && !request.Rekey && !request.Refresh && !request.Adopt)
             throw Conflict("Specify each migration operation or use --refresh to update the workbook formatting");
 
-        var target = table.Fields.ToDictionary(f => f.Name);
-        var reserved = table.Reserved.ToHashSet();
+        var target = table.Layout.ByName;
         var map = new Dictionary<string, string>(); // destination -> source
         var converted = new List<string>();
         var dropped = new List<string>();
         bool rekey = false;
-        foreach (var from in request.Rename.Keys)
-            if (!Headers.Contains(from) || target.ContainsKey(from) || !target.ContainsKey(request.Rename[from]))
-                throw Conflict($"--rename {from} must map a removed field to a new field");
+        var renames = new Dictionary<string, string>();
+        foreach (var (prefix, replacement) in request.Rename)
+        {
+            var matches = Headers.Where(name => Within(name, prefix)).ToArray();
+            if (matches.Length == 0) throw Conflict($"Unknown source field {prefix}");
+            foreach (var from in matches)
+            {
+                var to = replacement + from[prefix.Length..];
+                if (target.ContainsKey(from) || !target.ContainsKey(to) || !renames.TryAdd(from, to))
+                    throw Conflict($"--rename {from} must map a removed field to one new field");
+            }
+        }
 
         foreach (var from in Headers)
         {
-            var to = request.Rename.GetValueOrDefault(from, from);
+            var to = renames.GetValueOrDefault(from, from);
             if (!target.TryGetValue(to, out var field))
             {
                 dropped.Add(from);
                 var old = Bindings[from];
-                if (!reserved.Contains(new Reserved(old.No, from)))
-                    throw Conflict($"To drop {from}, reserve its original number {old.No} and name together in XML. " +
+                if (!old.CanDrop(table))
+                    throw Conflict($"To drop {from}, reserve its original number {old.NumberPath} and name together in XML. " +
                         "Use --rename to keep the field and its data");
                 if (old.IsKey) rekey = true;
                 continue;
@@ -77,9 +77,10 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
             if (!map.TryAdd(to, from))
                 throw Conflict($"Multiple source columns map to field {to}");
             if (!Bindings.TryGetValue(from, out var previous)) continue;
-            if (field.No != previous.No)
-                throw Conflict($"Field {from} must keep its original number {previous.No}");
-            if (field.Type != previous.Type)
+            var promoted = field.Binding.NumberPath == previous.NumberPath + "[0]";
+            if (field.Binding.NumberPath != previous.NumberPath && !promoted)
+                throw Conflict($"Field {from} must keep its original number path {previous.NumberPath}");
+            if (field.Binding.TypePath != previous.TypePath || promoted)
                 converted.Add(to);
             if (previous.IsKey != (table.Index == to)) rekey = true;
         }
@@ -92,17 +93,29 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
         foreach (var (name, text) in request.Fill)
         {
             if (!added.Contains(name)) throw Conflict($"--fill {name} can only set a field added in this migration");
-            Scalars.Read(target[name], text);
+            Scalars.Read(target[name].Field, text);
         }
 
         var order = request.Reorder ? target.Keys.ToArray() : map.Keys.Concat(added).ToArray();
-        return new(order, map, request);
+        return new(order, map, request with
+        {
+            Rename = renames, Add = added, Drop = dropped.ToArray(), Convert = converted.ToArray()
+        });
     }
+
+    private static bool Within(string path, string prefix) => path == prefix ||
+        path.StartsWith(prefix + ".", StringComparison.Ordinal) || path.StartsWith(prefix + "[", StringComparison.Ordinal);
 
     private static void RequireExact(string flag, string[] given, IEnumerable<string> required)
     {
-        if (!given.Order().SequenceEqual(required.Order()))
-            throw Conflict($"{flag} must specify exactly [{string.Join(", ", required)}], got [{string.Join(", ", given)}]");
+        var remaining = required.ToHashSet();
+        foreach (var prefix in given)
+        {
+            var count = remaining.RemoveWhere(path => Within(path, prefix));
+            if (count == 0) throw Conflict($"{flag} {prefix} does not match an outstanding operation");
+        }
+        if (remaining.Count > 0)
+            throw Conflict($"Missing {flag} for [{string.Join(", ", remaining)}]");
     }
 
     private static TableError Conflict(string reason) => new("MIGRATION", reason);
@@ -116,7 +129,7 @@ public sealed record MigrationResult(MigrationPlan Plan, MigrationImpact Impact,
 
 public sealed record ExtraColumn(string Name, ColumnBinding? Before, bool? Reserved);
 public sealed record SignatureChange(ColumnBinding Before, ColumnBinding After);
-public sealed record LayoutDiff(Field[] Missing, ExtraColumn[] Extra, SignatureChange[] Changed,
+public sealed record LayoutDiff(ColumnSchema[] Missing, ExtraColumn[] Extra, SignatureChange[] Changed,
     string[] BeforeOrder, string[] AfterOrder, string? BeforeKey, string AfterKey, bool Tracked)
 {
     public bool OrderDiffers => !BeforeOrder.SequenceEqual(AfterOrder);
