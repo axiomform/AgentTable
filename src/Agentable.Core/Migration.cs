@@ -101,6 +101,7 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
 }
 
 public sealed record MigrationPlan(string[] Order, IReadOnlyDictionary<string, string> SourceByTarget, Migration Operations);
+public sealed record MigrationResult(MigrationPlan Plan, string? Backup);
 
 public sealed record LayoutDiff(string[] Missing, string[] Extra, string[] Changed, bool OrderDiffers, bool Tracked)
 {

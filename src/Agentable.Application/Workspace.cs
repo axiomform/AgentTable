@@ -4,7 +4,6 @@ using Agentable.IO;
 namespace Agentable.Application;
 
 public sealed record TableSource(TableSchema Schema, string Xml, string Xlsx);
-public sealed record MigrationResult(MigrationPlan Plan, string? Backup);
 public sealed record RowChange(object Key, string Backup);
 
 public sealed class Workspace
@@ -108,8 +107,7 @@ public sealed class Workspace
     public MigrationResult Sync(string name, Migration actions, bool dryRun)
     {
         using var workbook = Open(Find(name));
-        var plan = workbook.Migrate(actions);
-        return new(plan, dryRun ? null : workbook.Save(Backups));
+        return workbook.Migrate(actions, Backups, dryRun);
     }
 
     public TableData Read(string name)

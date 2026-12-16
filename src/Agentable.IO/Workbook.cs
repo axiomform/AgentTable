@@ -50,7 +50,11 @@ public sealed class Workbook : IDisposable
         SafeFiles.Create(path, bytes);
     }
 
-    public TableData Read()
+    private sealed record SourceColumn(string Name, int Column);
+
+    public TableData Read() => new(schema, ReadRows().ToArray());
+
+    private IEnumerable<DataRow> ReadRows(IReadOnlyDictionary<string, SourceColumn>? origins = null)
     {
         var diff = Layout.Compare(schema);
         if (diff.NeedsSync)
@@ -61,7 +65,6 @@ public sealed class Workbook : IDisposable
         var columns = ColumnMap();
         var unique = schema.Fields.Where(f => f.Unique || f.Name == schema.Index)
             .ToDictionary(f => f.Name, _ => new Dictionary<object, int>());
-        List<DataRow> rows = [];
         foreach (var row in DataRows())
         {
             Dictionary<string, object> values = [];
@@ -79,12 +82,16 @@ public sealed class Workbook : IDisposable
                 }
                 catch (TableError ex)
                 {
-                    throw new TableError(ex.Code, ex.Message, path, "Data!" + cell.Address, field.Name);
+                    if (origins == null)
+                        throw new TableError(ex.Code, ex.Message, path, "Data!" + cell.Address, field.Name);
+                    if (!origins.TryGetValue(field.Name, out var origin))
+                        throw new TableError(ex.Code, ex.Message, path, $"Data!{row}:{row}", field.Name);
+                    var column = XLHelper.GetColumnLetterFromNumber(origin.Column);
+                    throw new TableError(ex.Code, ex.Message, path, $"Data!{column}{row}", origin.Name);
                 }
             }
-            rows.Add(new(row, values));
+            yield return new(row, values);
         }
-        return new(schema, rows);
     }
 
     private Dictionary<string, int> ColumnMap() =>
@@ -134,7 +141,7 @@ public sealed class Workbook : IDisposable
             cell.Value = value;
     }
 
-    public MigrationPlan Migrate(Migration request)
+    public MigrationResult Migrate(Migration request, string backupDirectory, bool dryRun)
     {
         var plan = Layout.Plan(schema, request);
         var columns = ColumnMap();
@@ -178,8 +185,9 @@ public sealed class Workbook : IDisposable
         sheet.Range(1, 1, 1, width).Clear(XLClearOptions.All);
         WorkbookFormat.Apply(book, sheet, schema, plan.Order);
         Layout = WorkbookFormat.Inspect(book, sheet);
-        Read();
-        return plan;
+        var origins = plan.SourceByTarget.ToDictionary(p => p.Key, p => new SourceColumn(p.Value, columns[p.Value]));
+        var bytes = SerializeVerified(origins);
+        return new(plan, dryRun ? null : SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory));
     }
 
     public void WriteRow(int? row, IReadOnlyDictionary<string, string> values)
@@ -206,18 +214,31 @@ public sealed class Workbook : IDisposable
         WorkbookFormat.UpdateFilter(sheet, Layout.Headers.Length);
     }
 
-    public string Save(string backupDirectory)
+    public string Save(string backupDirectory) =>
+        SafeFiles.ReplaceWorkbook(path, original, SerializeVerified(), backupDirectory);
+
+    private byte[] SerializeVerified(IReadOnlyDictionary<string, SourceColumn>? origins = null)
     {
-        var before = Read();
+        var before = ReadRows(origins).ToArray();
         using var buffer = new MemoryStream();
         book.SaveAs(buffer);
         var bytes = buffer.ToArray();
         using var check = new Workbook(path, schema, bytes);
-        var after = check.Read();
-        if (before.Rows.Count != after.Rows.Count ||
-            before.Rows.Zip(after.Rows).Any(pair => !pair.First.Values.SequenceEqual(pair.Second.Values)))
-            throw new TableError("ROUNDTRIP", "Saving changed the data. The write was canceled", path);
-        return SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory);
+        if (!Layout.Headers.SequenceEqual(check.Layout.Headers) || Layout.Bindings.Count != check.Layout.Bindings.Count ||
+            Layout.Bindings.Any(p => check.Layout.Bindings.GetValueOrDefault(p.Key) != p.Value))
+            throw new TableError("ROUNDTRIP", "Saving changed the workbook layout or signatures", path);
+        var index = 0;
+        foreach (var row in check.ReadRows(origins))
+        {
+            if (index == before.Length || before[index].SourceRow != row.SourceRow ||
+                !before[index].Values.SequenceEqual(row.Values))
+                throw Changed();
+            index++;
+        }
+        if (index != before.Length) throw Changed();
+        return bytes;
+
+        TableError Changed() => new("ROUNDTRIP", "Saving changed the workbook data", path);
     }
 
     public void Dispose()

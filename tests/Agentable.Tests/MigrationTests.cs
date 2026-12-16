@@ -89,6 +89,84 @@ public sealed class MigrationTests : TestWorkspace
     }
 
     [Fact]
+    public void ReorderAndRenameKeepOriginalCoordinatesForConstraintErrors()
+    {
+        Seed();
+        File.WriteAllText(Xml, """
+            <table name="Item" index="id">
+              <field no="3" name="sell_price" type="int" max="99"/>
+              <field no="1" name="id" type="int"/>
+              <field no="2" name="name" type="string"/>
+              <reserved no="4" name="can_sell"/>
+            </table>
+            """);
+        var ws = new Workspace(Root);
+        var error = RejectMigration(ws, new()
+        {
+            Rename = new() { ["price"] = "sell_price" }, Reorder = true, Drop = ["can_sell"]
+        }, "RANGE");
+        Assert.Equal(Xlsx, error.File);
+        Assert.Equal("Data!C2", error.Location);
+        Assert.Equal("price", error.Field);
+    }
+
+    [Fact]
+    public void ReportOriginalRowsForDuplicateValuesAfterDroppingColumns()
+    {
+        Seed();
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            var sheet = book.Worksheet(1);
+            sheet.Cell("A5").Value = 2;
+            sheet.Cell("B5").Value = "B";
+            sheet.Cell("C5").Value = 100;
+            book.Save();
+        }
+        File.WriteAllText(Xml, """
+            <table name="Item" index="id">
+              <field no="1" name="id" type="int"/>
+              <reserved no="2" name="name"/>
+              <field no="3" name="price" type="int" unique="true"/>
+              <field no="4" name="can_sell" type="bool" default="false"/>
+            </table>
+            """);
+        var error = RejectMigration(new Workspace(Root), new() { Drop = ["name"] }, "DUPLICATE");
+        Assert.Equal("Data!C5", error.Location);
+        Assert.Contains("row 2", error.Message);
+    }
+
+    [Fact]
+    public void NewRequiredColumnReportsTheSourceRowWithoutInventingACell()
+    {
+        Seed();
+        var ws = Replace("<field no=\"1\"", "<field no=\"5\" name=\"kind\" type=\"string\"/><field no=\"1\"");
+        var error = RejectMigration(ws, new() { Add = ["kind"], Reorder = true }, "REQUIRED");
+        Assert.Equal("Data!2:2", error.Location);
+        Assert.Equal("kind", error.Field);
+    }
+
+    [Fact]
+    public void PreviewSkipsPublicationAndLockedWritesLeaveNoBackupOrTemporaryFile()
+    {
+        var ws = Seed();
+        var lockFile = Path.Combine(Root, "~$Item.xlsx");
+        File.WriteAllText(lockFile, "open");
+        var original = File.ReadAllBytes(Xlsx);
+        var backups = Path.Combine(Root, ".agentable", "backups");
+        var initial = Directory.GetFiles(backups);
+        var refresh = new Migration { Refresh = true };
+        Assert.Null(ws.Sync("Item", refresh, true).Backup);
+        Assert.Equal(initial, Directory.GetFiles(backups));
+        Assert.Equal(original, File.ReadAllBytes(Xlsx));
+        Error("BUSY", () => ws.Sync("Item", refresh, false));
+        Error("BUSY", () => ws.Delete("Item", "1"));
+        Assert.Equal(original, File.ReadAllBytes(Xlsx));
+        Assert.Equal(initial, Directory.GetFiles(backups));
+        Assert.Empty(Directory.GetFiles(Root, "*.tmp", SearchOption.AllDirectories));
+        Assert.Equal("open", File.ReadAllText(lockFile));
+    }
+
+    [Fact]
     public void RequireExplicitRenameAndTypeChange()
     {
         Seed();
