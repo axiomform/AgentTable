@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package config;
+
+option csharp_namespace = "Game.Config";
+
+// 示例
+message ExampleRow {
+  reserved 9;
+  reserved "old_field";
+  // 编号
+  optional int32 id = 1;
+  optional uint32 count = 2;
+  optional int64 sell_price = 3;
+  optional uint64 uid = 4;
+  optional float rate = 5;
+  optional double weight = 6;
+  optional bool active = 7;
+  optional string title = 8;
+}
+
+message ExampleTable {
+  repeated ExampleRow rows = 1;
+}

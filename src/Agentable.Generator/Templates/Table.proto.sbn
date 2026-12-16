@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package config;
+
+option csharp_namespace = "Game.Config";
+
+{{ if comment }}// {{ comment }}
+{{ end }}message {{ name }}Row {
+{{ for item in reserved }}  reserved {{ item.no }};
+  reserved "{{ item.name }}";
+{{ end }}{{ for field in fields }}{{ if field.comment }}  // {{ field.comment }}
+{{ end }}  optional {{ field.type }} {{ field.name }} = {{ field.no }};
+{{ end }}}
+
+message {{ name }}Table {
+  repeated {{ name }}Row rows = 1;
+}

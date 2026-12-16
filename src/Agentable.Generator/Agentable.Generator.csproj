@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Agentable.Core/Agentable.Core.csproj" />
+    <PackageReference Include="Scriban" />
+    <EmbeddedResource Include="Templates/*.sbn" />
+  </ItemGroup>
+</Project>
