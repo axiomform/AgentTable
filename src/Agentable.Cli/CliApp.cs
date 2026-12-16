@@ -120,13 +120,14 @@ public sealed class CliApp
 
     private void RegisterValidation()
     {
+        var table = new Option<string>("--table") { Description = "Check one table and its shared type dependencies" };
         var all = new Option<bool>("--all-errors") { Description = "Collect independent schema, workbook and cell errors" };
         var max = new Option<int>("--max-errors")
         {
             Description = "Stop after this many errors across the workspace (requires --all-errors)",
             Arity = ArgumentArity.ExactlyOne
         };
-        var validate = new Command("validate", "Validate all XML schemas, workbooks, and rows") { all, max };
+        var validate = new Command("validate", "Validate the workspace or a selected table") { table, all, max };
         validate.SetAction(p =>
         {
             var limit = p.GetValue(all) ? int.MaxValue : 1;
@@ -138,7 +139,7 @@ public sealed class CliApp
                 if (limit < 1)
                     return PrintErrors(p.GetValue(json), 2, [new("ARGUMENT", "--max-errors must be a positive integer")]);
             }
-            var report = Workspace.Validate(p.GetValue(workspace)!, limit);
+            var report = Workspace.Validate(p.GetValue(workspace)!, limit, p.GetValue(table));
             if (report.Errors.Count > 0)
                 return PrintErrors(p.GetValue(json), report.Errors.Any(e => e.Code == "IO") ? 4 : 3, report.Errors);
             Print(p, report.Tables);

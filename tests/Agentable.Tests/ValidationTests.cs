@@ -4,8 +4,51 @@ using ClosedXML.Excel;
 
 namespace Agentable.Tests;
 
-public sealed class ValidationTests : TestWorkspace
+public sealed class ValidationTests : CliWorkspace
 {
+    [Fact]
+    public void SelectedTableChecksTransitiveDependenciesWithoutOpeningUnrelatedSources()
+    {
+        var type = Path.Combine(Root, "Names.struct.xml");
+        var grade = Path.Combine(Root, "Grade.enum.xml");
+        File.WriteAllText(type, "<struct name='Names'><field no='1' name='rank' type='Grade'/></struct>");
+        File.WriteAllText(grade, "<enum name='Grade'><value no='0' name='LOW'/></enum>");
+        var ws = new Workspace(Root);
+        ws.CreateSchema("Item", "Data Set", "id", ["id:int", "names:Names"]);
+        ws.CreateWorkbook("Item");
+        ws.Add("Item", new Dictionary<string, string> { ["id"] = "1", ["names.rank"] = "LOW" });
+        ws.CreateSchema("Missing", ".", "id", []);
+        File.WriteAllText(Path.Combine(Root, "Bad.table.xml"), "<bad/>");
+        File.WriteAllText(Path.Combine(Root, "Unused.struct.xml"), "<bad/>");
+        var snapshot = Snapshot();
+        var data = Invoke(0, "validate", "--table", "item", "--all-errors");
+        Assert.Equal("Item", Assert.Single(data.EnumerateArray()).GetProperty("table").GetString());
+        Assert.Equal(1, data[0].GetProperty("rows").GetInt32());
+        Assert.Equal("TABLE_NOT_FOUND", Invoke(3, "validate", "--table", "Unknown").GetProperty("code").GetString());
+        Assert.Equal("XLSX_MISSING", Invoke(3, "validate", "--table", "Missing").GetProperty("code").GetString());
+        Assert.Equal("XML", Invoke(3, "validate", "--table", "Bad").GetProperty("code").GetString());
+        Assert.Equal(3, RunJson(3, "validate", "--all-errors").GetProperty("diagnostics").GetArrayLength());
+        Unchanged(snapshot);
+        File.WriteAllText(grade, "<enum name='Grade'><value no='3' name='LOW'/></enum>");
+        var failure = Invoke(3, "validate", "--table", "Item");
+        Assert.Equal("ENUM_ZERO", failure.GetProperty("code").GetString());
+        Assert.Equal(grade, failure.GetProperty("file").GetString());
+    }
+
+    [Fact]
+    public void SingleTableRetainsCellOrderErrorLimitAndDuplicateDetection()
+    {
+        MakeInvalidWorkspace();
+        var diagnostics = RunJson(3, "validate", "--table", "Item", "--all-errors", "--max-errors", "2")
+            .GetProperty("diagnostics");
+        Assert.Equal(["Data!A3", "Data!B3"], diagnostics.EnumerateArray().Select(d => d.GetProperty("location").GetString()));
+        var folder = Directory.CreateDirectory(Path.Combine(Root, "Copy"));
+        File.Copy(Xml, Path.Combine(folder.FullName, "Item.table.xml"));
+        Assert.Equal("DUPLICATE_TABLE", Invoke(3, "validate", "--table", "Item").GetProperty("code").GetString());
+        Invoke(2, "validate", "--table");
+        Invoke(2, "validate", "--table", "Item", "--max-errors", "1");
+    }
+
     private void MakeInvalidWorkspace()
     {
         var workspace = Seed();

@@ -16,25 +16,32 @@ public sealed record ValidationReport(IReadOnlyList<TableSummary> Tables, IReadO
 public sealed class Workspace
 {
     private readonly Dictionary<string, TableSource> sources = new(StringComparer.OrdinalIgnoreCase);
-    private readonly SchemaXml schemas = new();
+    private readonly SchemaXml schemas;
     public IReadOnlyList<NamedType> SharedTypes => schemas.SharedNames.Select(schemas.ResolveShared).ToArray();
     private readonly string root;
     private string Backups => Path.Combine(root, ".agentable", "backups");
 
     public Workspace(string directory) : this(directory, null) { }
 
-    private Workspace(string directory, ValidationErrors? errors)
+    private Workspace(string directory, ValidationErrors? errors, string? selected = null)
     {
         root = Path.GetFullPath(directory);
         if (!Directory.Exists(root)) throw new TableError("WORKSPACE", "Workspace directory does not exist", root);
         var files = Discover(root).Order(StringComparer.Ordinal).ToArray();
         var reported = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var file in files.Where(f => !IsTable(f)))
-            Attempt(file, () => schemas.Register(file));
-        foreach (var name in schemas.SharedNames)
-            Attempt(name, () => schemas.ResolveShared(name));
+        var types = files.Where(f => !IsTable(f));
+        schemas = new SchemaXml(selected == null ? null : types);
+        if (selected == null)
+        {
+            foreach (var file in types)
+                Attempt(file, () => schemas.Register(file));
+            foreach (var name in schemas.SharedNames)
+                Attempt(name, () => schemas.ResolveShared(name));
+        }
         foreach (var file in files.Where(IsTable))
         {
+            if (selected != null && !Path.GetFileName(file).Equals(selected + ".table.xml", StringComparison.OrdinalIgnoreCase))
+                continue;
             Attempt(file, () =>
             {
                 var schema = schemas.Load(file);
@@ -60,7 +67,7 @@ public sealed class Workspace
     private void CheckTypeConflicts(string name, string? file)
     {
         foreach (var suffix in new[] { "", "Row", "Table", "Reflection" })
-            if (schemas.SharedNames.Contains(name + suffix, StringComparer.OrdinalIgnoreCase))
+            if (schemas.HasShared(name + suffix))
                 throw new TableError("DUPLICATE_TYPE", $"Table {name} conflicts with shared type {name + suffix}", file);
     }
 
@@ -173,11 +180,13 @@ public sealed class Workspace
     private static bool CanReport(Exception error) =>
         error is TableError or IOException or UnauthorizedAccessException or InvalidDataException;
 
-    public static ValidationReport Validate(string directory, int maxErrors = 1)
+    public static ValidationReport Validate(string directory, int maxErrors = 1, string? table = null)
     {
         var errors = new ValidationErrors(maxErrors);
-        var workspace = new Workspace(directory, errors);
-        if (workspace.sources.Count == 0 && errors.Items.Count == 0) errors.Add(workspace.Empty());
+        var workspace = new Workspace(directory, errors, table);
+        if (workspace.sources.Count == 0 && errors.Items.Count == 0)
+            errors.Add(table == null ? workspace.Empty() :
+                new TableError("TABLE_NOT_FOUND", $"Table {table} was not found", workspace.root));
         List<TableSummary> tables = [];
         foreach (var source in workspace.sources.Values)
         {

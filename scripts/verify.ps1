@@ -52,6 +52,8 @@ try {
     }
     $validation = & $cli -w $work --json validate --all-errors --max-errors 100 | ConvertFrom-Json
     if (!$validation.success -or $validation.data.Count -ne 5) { throw 'Expected five validated tables.' }
+    $stage = & $cli -w $work --json validate --table Stage | ConvertFrom-Json
+    if ($stage.data.Count -ne 1 -or $stage.data[0].table -cne 'Stage') { throw 'Expected only Stage.' }
     & $cli -w $work generate --proto-out $proto --json-out $json
     $after = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
     if (Compare-Object $before $after -Property Path,Hash) { throw 'Validation or generation changed the workspace.' }

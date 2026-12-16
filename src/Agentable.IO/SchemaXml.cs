@@ -7,7 +7,7 @@ using Agentable.Core;
 namespace Agentable.IO;
 
 // Register shared definitions before binding references so discovery order never affects type lookup.
-public sealed class SchemaXml
+public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null)
 {
     private sealed class Declaration(string path, XElement element)
     {
@@ -19,6 +19,9 @@ public sealed class SchemaXml
 
     private readonly Dictionary<string, Declaration> shared = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, byte[]> hashes = [];
+    // Single-table validation discovers file names first and opens only referenced shared XML.
+    private readonly ILookup<string, string>? deferred = deferredFiles?.ToLookup(
+        path => Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(path)), StringComparer.OrdinalIgnoreCase);
 
     public SchemaSnapshot Snapshot(string path, TableSchema table)
     {
@@ -52,6 +55,8 @@ public sealed class SchemaXml
 
     public IEnumerable<string> SharedNames => shared.Keys;
 
+    public bool HasShared(string name) => shared.ContainsKey(name) || deferred?.Contains(name) == true;
+
     public NamedType ResolveShared(string name) => Resolve(shared[name], null, 0);
 
     private static void RegisterDeclaration(Dictionary<string, Declaration> declarations, string path,
@@ -71,7 +76,7 @@ public sealed class SchemaXml
         foreach (var node in root.Elements().Where(n => n.Name == "struct" || n.Name == "enum"))
         {
             var type = Required(node, "name");
-            if (shared.ContainsKey(type))
+            if (HasShared(type))
                 throw new TableError("DUPLICATE_TYPE", $"Local type {type} conflicts with a shared definition", path, Line(node));
             RegisterDeclaration(local, path, node, type);
         }
@@ -89,8 +94,22 @@ public sealed class SchemaXml
         FieldType type;
         if (Scalars.TypeOf(name) is { } scalar) type = new ScalarFieldType(scalar);
         else if (local != null && local.TryGetValue(name, out var declaration)) type = Resolve(declaration, local, depth);
-        else if (shared.TryGetValue(name, out declaration)) type = Resolve(declaration, null, depth);
-        else throw Unknown();
+        else
+        {
+            if (deferred != null && !shared.ContainsKey(name))
+            {
+                foreach (var path in deferred[name])
+                {
+                    try { Register(path); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        throw new TableError("IO", ex.Message, path);
+                    }
+                }
+            }
+            if (!shared.TryGetValue(name, out declaration)) throw Unknown();
+            type = Resolve(declaration, null, depth);
+        }
         if (type.Name != name) throw Unknown();
         return array ? new ArrayFieldType(type) : type;
 
