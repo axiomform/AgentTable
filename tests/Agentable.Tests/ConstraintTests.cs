@@ -244,4 +244,61 @@ public sealed class ConstraintTests : CliWorkspace
             Unchanged(before);
         }
     }
+
+    [Fact]
+    public void IndependentRulesUseValidMembersInOtherwiseInvalidRows()
+    {
+        Create("""
+            <struct name="Part">
+              <field no="1" name="item" type="int"/>
+              <field no="2" name="count" type="int"/>
+            </struct>
+            <field no="2" name="group" type="int"/>
+            <field no="3" name="value" type="int"/>
+            <field no="4" name="number" type="int"/>
+            <field no="5" name="other" type="int"/>
+            <field no="6" name="items" type="Part[]" layout="sheet" uniqueBy="item"/>
+            """, """
+            <rules>
+              <unique fields="group,value"/>
+              <sequence field="number" start="1"/>
+              <rowCount min="2" max="2"/>
+            </rules>
+            """);
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            var sheet = book.Worksheet("Data");
+            var items = book.Worksheet("items");
+            for (int row = 2; row <= 3; row++)
+            {
+                sheet.Cell(row, 1).Value = row;
+                sheet.Cell(row, 2).Value = 1;
+                sheet.Cell(row, 3).Value = 2;
+                sheet.Cell(row, 4).Value = row == 2 ? 1 : 3;
+                sheet.Cell(row, 5).Value = 0;
+                items.Cell(row, 1).Value = 2;
+                items.Cell(row, 2).Value = row - 2;
+                items.Cell(row, 3).Value = 42;
+                items.Cell(row, 4).Value = 1;
+            }
+            sheet.Cell("E2").Value = "bad";
+            items.Cell("D2").Value = "bad";
+            book.Save();
+        }
+        var failures = Workspace.Validate(Root, 10).Errors;
+        Assert.Equal(["TYPE_MISMATCH", "TYPE_MISMATCH", "DUPLICATE_ITEMS", "DUPLICATE_COMBINATION", "SEQUENCE"],
+            failures.Select(e => e.Code));
+        Assert.Equal(["Data!E2", "items!D2", "items!C3", "Data!3:3", "Data!D3"], failures.Select(e => e.Location));
+
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            var sheet = book.Worksheet("Data");
+            sheet.Cell("D2").Value = "invalid sequence value";
+            sheet.Cell("A3").Value = "invalid key";
+            book.Save();
+        }
+        var errors = Workspace.Validate(Root, 20).Errors;
+        Assert.DoesNotContain(errors, e => e.Code is "SEQUENCE" or "ROW_COUNT");
+        Assert.Contains(errors, e => e.Code == "DUPLICATE_COMBINATION");
+    }
 }

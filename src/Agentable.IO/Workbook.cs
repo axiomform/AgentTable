@@ -121,19 +121,19 @@ public sealed partial class Workbook : IDisposable
         var result = schema.Details.Count == 0 ? data : JoinDetails(data, assembler, origins, errors, index);
         if (!checkCandidate && (!checkRules || schema.Rules.Count == 0)) return result;
         var rows = result.ToArray();
-        if (errors?.Full != true && schema.Rules.Count != 0) CheckTableRules(rows, assembler.RowCount, origins, errors);
+        if (errors?.Full != true && schema.Rules.Count != 0) CheckTableRules(rows, assembler, origins, errors);
         if (checkCandidate && errors?.Full != true)
             foreach (var error in writeChecks!.Check())
                 if (Report(error, errors)) break;
         return rows;
     }
 
-    private void CheckTableRules(DataRow[] rows, int count, IReadOnlyDictionary<string, SourceColumn>? origins,
+    private void CheckTableRules(DataRow[] rows, ValueAssembler assembler, IReadOnlyDictionary<string, SourceColumn>? origins,
         ValidationErrors? errors)
     {
         var columns = ColumnMap();
-        foreach (var rule in schema.Rules)
-        foreach (var failure in rule.Check(rows, count))
+        foreach (var rule in schema.Rules.Where(r => r.CanCheck(assembler.InvalidColumns)))
+        foreach (var failure in rule.Check(rows, assembler.RowCount))
         {
             var error = new TableError(failure.Code, failure.Message, path,
                 failure.Row is int row ? $"Data!{row}:{row}" : "Data");
@@ -175,7 +175,8 @@ public sealed partial class Workbook : IDisposable
         }
         return assembler.Read(row, inputs, (i, ex) =>
             Report(Locate(ex, sourceSheet.Cell(row, physical[i]), spec[i].Name, origins,
-                inputs[i].Error == null ? inputs[i].Text ?? "" : null), errors), index == null ? null : Observe);
+                inputs[i].Error == null ? inputs[i].Text ?? "" : null), errors), index == null ? null : Observe,
+            collectPartial: errors != null);
 
         void Observe(int i, object value)
         {

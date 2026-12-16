@@ -88,6 +88,7 @@ public sealed record RuleFailure(string Code, string Message, int? Row = null, s
 public abstract record TableRule
 {
     public abstract IEnumerable<RuleFailure> Check(IReadOnlyList<DataRow> rows, int count);
+    public virtual bool CanCheck(IReadOnlySet<string> invalid) => true;
 
     public sealed record Unique(MemberPaths Fields) : TableRule
     {
@@ -152,10 +153,12 @@ public abstract record TableRule
             _ => throw new InvalidOperationException("Expected an integer")
         };
 
+        // A rejected sequence or group value can hide a member and create a spurious gap.
+        public override bool CanCheck(IReadOnlySet<string> invalid) =>
+            !invalid.Contains(Field) && GroupBy?.Names.Any(invalid.Contains) != true;
+
         public override IEnumerable<RuleFailure> Check(IReadOnlyList<DataRow> rows, int count)
         {
-            // An invalid row may contain the missing value. Do not invent gaps.
-            if (rows.Count != count) yield break;
             Dictionary<object, List<(Int128 Value, int Row)>> groups = [];
             foreach (var row in rows)
             {

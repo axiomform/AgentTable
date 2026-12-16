@@ -13,23 +13,27 @@ public sealed class ValueAssembler(WorkbookLayout layout, bool trackDefaults = f
 
     public long DefaultedCells { get; private set; }
     public int RowCount { get; private set; }
+    private readonly HashSet<string> invalid = [];
+    public IReadOnlySet<string> InvalidColumns => invalid;
     public bool TrackDefaults { get; } = trackDefaults;
     public IReadOnlyDictionary<object, int> Keys(string key) => unique[key];
     public void IncludeDefaults(ValueAssembler detail) => DefaultedCells += detail.DefaultedCells;
 
     public DataRow? Read(int row, CellInput[] cells, Func<int, TableError, bool> report,
-        Action<int, object>? observe = null)
+        Action<int, object>? observe = null, bool collectPartial = false)
     {
         RowCount++;
         var valid = true;
         var stop = false;
         List<string>? defaults = null;
         var values = ReadMembers(layout.Roots);
-        return valid ? new DataRow(row, values, defaults) : null;
+        // Only diagnostic collection can use independent members of a rejected row.
+        return valid || collectPartial ? new DataRow(row, values, defaults) : null;
 
         void Reject(int position, TableError error)
         {
             valid = false;
+            invalid.Add(layout.Columns[position].Name);
             stop = report(position, error);
         }
 

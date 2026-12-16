@@ -85,7 +85,12 @@ public sealed partial class Workbook
         if (errors?.Full == true) yield break;
         foreach (var row in rows)
         {
-            var owner = row.Values[schema.Index];
+            if (!row.Values.TryGetValue(schema.Index, out var owner))
+            {
+                // An invalid owner cannot join detail values. Preserve its independent rule inputs.
+                yield return row;
+                continue;
+            }
             var values = new Dictionary<string, object>(schema.Fields.Count);
             foreach (var field in schema.Fields)
             {
@@ -126,7 +131,7 @@ public sealed partial class Workbook
             if (errors?.Full == true) return [];
             if (owner == null || position == null) continue;
             if (!grouped.TryGetValue(owner, out var items)) grouped[owner] = items = [];
-            if (!items.TryAdd(position.Value, new(row, result?.Values[name], result?.Defaulted)))
+            if (!items.TryAdd(position.Value, new(row, result?.Values.GetValueOrDefault(name), result?.Defaulted)))
                 Error("DUPLICATE_POSITION", $"Position {position} for '{owner}' already appears on row {items[position.Value].SourceRow}", row, 2);
             if (errors?.Full == true) return [];
         }
