@@ -18,6 +18,7 @@ public sealed partial class Workspace
     private readonly Dictionary<string, TableSource> sources = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, RuleFile> ruleFiles = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyList<RuleFile> Rules => ruleFiles.Values.ToArray();
+    public IReadOnlyList<string> RuleKeys(string xml) => schemas.RuleKeys(xml);
     private readonly SchemaXml schemas;
     private readonly Dictionary<string, ExportTarget> exports;
     public WorkspaceSettings Settings { get; }
@@ -27,16 +28,17 @@ public sealed partial class Workspace
 
     public Workspace(string directory) : this(directory, null) { }
 
-    private Workspace(string directory, ValidationErrors? errors, string? selected = null)
+    private Workspace(string directory, ValidationErrors? errors, string? selected = null,
+        IReadOnlyDictionary<string, byte[]>? declarations = null, WorkspaceSettings? settings = null)
     {
         root = Path.GetFullPath(directory);
-        Settings = ReadSettings(root);
+        Settings = settings ?? ReadSettings(root);
         SchemaTransaction.RequireReady(root);
         exports = Settings.Targets.ToDictionary(p => p.Key, p => new ExportTarget(new(p.Key), p.Value));
-        var files = Discover(root).Order(StringComparer.Ordinal).ToArray();
+        var files = (declarations?.Keys ?? Discover(root)).Order(StringComparer.Ordinal).ToArray();
         var reported = new HashSet<string>(StringComparer.Ordinal);
         var types = files.Where(f => !IsTable(f) && !IsRules(f));
-        schemas = new SchemaXml(selected == null ? null : types, exports.Keys);
+        schemas = new SchemaXml(selected == null ? null : types, exports.Keys, declarations);
         if (selected == null)
         {
             foreach (var file in types)

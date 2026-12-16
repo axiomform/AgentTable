@@ -7,7 +7,8 @@ using Agentable.Core;
 namespace Agentable.IO;
 
 // Register shared definitions before binding references so discovery order never affects type lookup.
-public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumerable<string>? targetNames = null)
+public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumerable<string>? targetNames = null,
+    IReadOnlyDictionary<string, byte[]>? inputs = null)
 {
     private readonly HashSet<string> targets = new(targetNames ?? [], StringComparer.Ordinal);
     private sealed class Declaration(string path, XElement element)
@@ -275,19 +276,27 @@ public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null,
         return (fields, reserved);
     }
 
+    internal static XDocument Document(byte[] bytes, LoadOptions options)
+    {
+        using var stream = new MemoryStream(bytes, writable: false);
+        using var input = XmlReader.Create(stream, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null
+        });
+        return XDocument.Load(input, options | LoadOptions.SetLineInfo);
+    }
+
     private T Read<T>(string path, Func<XElement, T> parse)
     {
         try
         {
-            var bytes = File.ReadAllBytes(path);
+            var bytes = inputs == null ? File.ReadAllBytes(path) : inputs[path];
             hashes[path] = SHA256.HashData(bytes);
-            using var stream = new MemoryStream(bytes, writable: false);
-            using var input = XmlReader.Create(stream, new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null
-            });
-            return parse(XDocument.Load(input, LoadOptions.SetLineInfo).Root!);
+            var root = Document(bytes, LoadOptions.None).Root!;
+            if ((root.Name == "rules" ? root : root.Element("rules")) is { } rules)
+                ruleKeys[path] = rules.Elements().Select(RuleKey).ToArray();
+            return parse(root);
         }
         catch (XmlException ex)
         {

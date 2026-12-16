@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Xml.Linq;
 using Agentable.Core;
 
@@ -5,6 +7,16 @@ namespace Agentable.IO;
 
 public sealed partial class SchemaXml
 {
+    private readonly Dictionary<string, string[]> ruleKeys = [];
+    public IReadOnlyList<string> RuleKeys(string xml) => ruleKeys.GetValueOrDefault(xml) ?? [];
+
+    internal static string RuleKey(XElement rule)
+    {
+        var copy = new XElement(rule);
+        copy.DescendantNodes().Where(n => n is not XElement).Remove();
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(copy.ToString(SaveOptions.DisableFormatting))));
+    }
+
     private static bool Flag(XElement node, string name) => (string?)node.Attribute(name) switch
     {
         null or "false" => false,
