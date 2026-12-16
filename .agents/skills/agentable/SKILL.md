@@ -1,6 +1,6 @@
 ---
 name: agentable
-description: Use the Agentable CLI to inspect, validate, edit, repair or migrate XML and XLSX configuration tables, configure agentable.yaml and generate target-specific proto3 and ProtoJSON outputs. Use for Agentable workspaces with paired Name.table.xml and Name.xlsx files or an explicit Agentable request.
+description: Use the Agentable CLI to inspect, validate, edit, repair or migrate XML and XLSX configuration tables, manage fields, shared types and validation rules, restore schema backups, configure agentable.yaml and generate target-specific proto3 and ProtoJSON. Use for Agentable workspaces with paired Name.table.xml and Name.xlsx files or an explicit Agentable request.
 ---
 
 # Agentable
@@ -62,10 +62,11 @@ All errors must be resolved together. For multiple cells, pass `{"repairs":[{"lo
 
 ## Schema changes
 
-- For a new table, use `schema create` with explicit fields, then `xlsx create`. Inspect `--help` for array layouts. Keep table XML and its workbook together.
-- Before changing XML, inspect `xlsx diff <table>`. If an untracked workbook matches the original schema, preview and apply `xlsx sync <table> --adopt` first. Preserve field numbers. Reserve a removed name and number together.
-- Validate edited XML with `schema validate`. Check `xlsx diff` again and supply every mapping explicitly. Preview `xlsx sync` with `--dry-run`. Check removed values, fills, conversions and order. Use `--rename old=new` for a rename and `--drop` only for authorized removal. Move arrays between sheet and column layouts in a separate `--relayout` migration. Review every workbook affected by shared definitions.
-- Apply authorized migrations with `--if-match` and verify the results.
+- For a new table, use `schema create` with explicit fields, then `xlsx create`. Keep table XML and its workbook together.
+- For edits to fields, types, enum values, keys or rules, read [schema edits and recovery](references/schema-edits.md). Prefer V5 `schema` commands with the original XML intact. Inspect `schema refs`, `schema show`, `schema types` and `schema rules` as appropriate. Use one `schema apply` batch for related changes.
+- Preview V5 edits, restore and recovery with `--dry-run`. Stop after preview for analysis-only requests. Apply an authorized, unchanged plan with `--if-match` and its `data.planRevision`. Save `data.backup.id` and `data.backup.directory` when a backup is returned. Run workspace-wide `validate --all-errors` after publication.
+- If XML was already changed outside the CLI, inspect `schema validate` and `xlsx diff`. Use `xlsx sync` for an explicit single-workbook migration, with its own `--dry-run` and `data.revision`. Resolve ambiguous mappings against the original definitions. Use `--rename old=new` for a rename and `--drop` only for approved removal. A deleted field needs its original name and number reserved together. Review each affected workbook. An untracked workbook needs matching headers and valid data under the original XML before `--adopt`.
+- On `CONFLICT`, inspect the changed sources and preview again. For `RECOVERY_REQUIRED` use the recovery workflow in the reference. Avoid direct XML or XLSX rewrites to work around a failed plan.
 
 ## Workspace settings and generation
 
