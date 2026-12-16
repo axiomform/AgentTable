@@ -12,6 +12,8 @@ public sealed class ValueAssembler(WorkbookLayout layout)
         .Where(c => c.Binding.IsKey || c.Field.Unique).ToDictionary(c => c.Name, _ => new Dictionary<object, int>());
 
     public long DefaultedCells { get; private set; }
+    public bool HasKey(string key, object value) => unique[key].ContainsKey(value);
+    public void IncludeDefaults(ValueAssembler detail) => DefaultedCells += detail.DefaultedCells;
 
     public DataRow? Read(int row, CellInput[] cells, Func<int, TableError, bool> report)
     {

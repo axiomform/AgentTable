@@ -168,7 +168,7 @@ public sealed class CliApp
         var name = new Argument<string>("table");
         var dir = new Option<string>("--dir") { Description = "Subdirectory relative to the workspace" };
         var index = new Option<string>("--index") { Description = "Primary key field (default is id)" };
-        var field = Many("--field", "Declare name:type or name:type[]:maxItems. Fields are numbered in declaration order");
+        var field = Many("--field", "Declare name:type, name:type[]:maxItems or name:type[]:sheet. Numbered in declaration order");
         Bind(group, new("create", "Create an XML schema") { name, dir, index, field }, (ws, p) =>
             ws.CreateSchema(p.GetValue(name)!, p.GetValue(dir) ?? ".", p.GetValue(index) ?? "id",
                 p.GetValue(field) ?? []).Xml);
@@ -185,7 +185,11 @@ public sealed class CliApp
                 schema.Reserved,
                 fields = schema.Fields.Select(DescribeField),
                 localTypes = schema.LocalTypes.Select(DescribeType),
-                columns = schema.Layout.Columns.Select(c => new { c.Name, c.Binding.NumberPath, type = c.Field.TypeName })
+                columns = schema.Columns.Select(c => new
+                {
+                    c.Name, c.Binding.NumberPath, type = c.Field.TypeName,
+                    sheet = DetailSchema.Sheet(c.Name), header = DetailSchema.Header(c.Name)
+                })
             };
         });
         Bind(group, new("types", "List shared struct and enum definitions"), (ws, _) => ws.SharedTypes.Select(DescribeType));
@@ -196,7 +200,8 @@ public sealed class CliApp
     private static object DescribeField(Field f) => new
     {
         f.No, f.Name, type = f.TypeName, f.JsonName, f.Comment, f.Default, f.Min, f.Max,
-        f.MinLength, f.MaxLength, f.Unique, f.MinItems, f.MaxItems
+        f.MinLength, f.MaxLength, f.Unique, f.MinItems, f.MaxItems,
+        layout = f.Type is ArrayFieldType ? (f.Layout ?? ArrayLayout.Columns).ToString().ToLowerInvariant() : null
     };
 
     private static object DescribeType(NamedType type) => new
@@ -233,7 +238,7 @@ public sealed class CliApp
 
     private void RegisterWorkbooks()
     {
-        var group = new Command("xlsx", "Manage the Data worksheet");
+        var group = new Command("xlsx", "Manage data and array worksheets");
         root.Add(group);
         var name = new Argument<string>("table") { Arity = ArgumentArity.ZeroOrOne };
         var all = new Option<bool>("--all") { Description = "Process all tables" };

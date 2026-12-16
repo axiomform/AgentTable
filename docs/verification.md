@@ -19,6 +19,7 @@ Use the [V1 acceptance criteria](v1.md#acceptance-criteria) to select regression
 |---|---|
 | Discovery, XML, scalars or constraints | [WorkspaceTests](../tests/Agentable.Tests/WorkspaceTests.cs) and [ValidationTests](../tests/Agentable.Tests/ValidationTests.cs) cover schema errors, cell locations and uniqueness. |
 | [V2 types and layouts](v2.md) | [TypeSchemaTests](../tests/Agentable.Tests/TypeSchemaTests.cs) and [CompositeTests](../tests/Agentable.Tests/CompositeTests.cs) cover scope, shared definitions, enums, arrays, physical signatures, defaults, migrations and nested output. |
+| Array worksheets | [DetailTests](../tests/Agentable.Tests/DetailTests.cs) checks owner keys, element positions, changes to array data and migrations. The independent consumer compares equivalent repeated fields stored in different layouts. |
 | Workbook reads, edits or replacement | [WorkspaceTests](../tests/Agentable.Tests/WorkspaceTests.cs) and [MigrationTests](../tests/Agentable.Tests/MigrationTests.cs) cover literal values, backups, locks and stale saves. |
 | Signatures or migration plans | [MigrationTests](../tests/Agentable.Tests/MigrationTests.cs) and [CliTests](../tests/Agentable.Tests/CliTests.cs) cover explicit operations, original coordinates and preview impact. |
 | Commands, CLI JSON or diagnostics | [CliTests](../tests/Agentable.Tests/CliTests.cs) and [ValidationTests](../tests/Agentable.Tests/ValidationTests.cs) cover arguments, output streams, exit codes, error order and limits. |

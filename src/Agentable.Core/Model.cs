@@ -32,6 +32,7 @@ public sealed class ValidationErrors
 }
 
 public enum ScalarType { Bool, Int, UInt, Long, ULong, Float, Double, String }
+public enum ArrayLayout { Columns, Sheet }
 
 public abstract record FieldType(string Name);
 public sealed record ScalarFieldType(ScalarType Kind) : FieldType(Kind.ToString().ToLowerInvariant());
@@ -66,7 +67,7 @@ public sealed record EnumSchema(string Name, IReadOnlyList<EnumValue> Values, IR
 public sealed record Field(int No, string Name, FieldType Type, string? Comment = null,
     string? Default = null, string? Min = null, string? Max = null,
     int? MinLength = null, int? MaxLength = null, bool Unique = false,
-    int? MinItems = null, int? MaxItems = null)
+    int? MinItems = null, int? MaxItems = null, ArrayLayout? Layout = null)
 {
     public string TypeName => Type.Name;
     public FieldType ElementType => Type is ArrayFieldType array ? array.Element : Type;
@@ -77,7 +78,7 @@ public sealed record Field(int No, string Name, FieldType Type, string? Comment 
     public static bool IsKeyType(ScalarType? type) =>
         type is ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong or ScalarType.String;
 
-    public Field AsElement() => this with { Type = ElementType, MinItems = null, MaxItems = null };
+    public Field AsElement() => this with { Type = ElementType, MinItems = null, MaxItems = null, Layout = null };
 }
 
 public sealed record Reserved(int No, string Name);
@@ -92,6 +93,9 @@ public sealed class TableSchema
     public string? Comment { get; }
     public Field Key => GetField(Index);
     public WorkbookLayout Layout { get; }
+    public IReadOnlyDictionary<string, DetailSchema> Details { get; }
+    public IReadOnlyList<ColumnSchema> Columns { get; }
+    public IReadOnlyDictionary<string, ColumnSchema> ByName { get; }
 
     public Field GetField(string name) => Fields.FirstOrDefault(f => f.Name == name)
         ?? throw new TableError("UNKNOWN_FIELD", $"Table {Name} has no field named {name}", field: name);
@@ -104,13 +108,16 @@ public sealed class TableSchema
         ValidateFields(Fields, Reserved, true);
         if (!Field.IsKeyType(Key.Scalar) || Key.Default != null)
             throw new TableError("INVALID_INDEX", "The primary key must be an integer or string field without a default value", field: Index);
-        Layout = LayoutCompiler.Compile(Fields, Index);
+        Layout = LayoutCompiler.Compile(Fields.Where(f => f.Layout != ArrayLayout.Sheet).ToArray(), Index);
+        Details = Fields.Where(f => f.Layout == ArrayLayout.Sheet).ToDictionary(f => f.Name, f => new DetailSchema(f));
+        Columns = Layout.Columns.Concat(Details.Values.SelectMany(d => d.Columns)).ToArray();
+        ByName = Columns.ToDictionary(c => c.Name);
     }
 
     public static void ValidateFields(IReadOnlyList<Field> fields, IReadOnlyList<Reserved> reserved, bool table)
     {
-        if (fields.Count is 0 or > LayoutCompiler.MaxColumns)
-            throw new TableError("SCHEMA_SIZE", "A table or struct must contain between 1 and 16384 fields");
+        if (fields.Count == 0)
+            throw new TableError("SCHEMA_SIZE", "A table or struct must contain at least one field");
 
         HashSet<int> numbers = [];
         HashSet<string> names = [];
@@ -132,11 +139,22 @@ public sealed class TableSchema
             if (field.Type is ArrayFieldType)
             {
                 if (field.Default != null) Reject("arrays do not have a default literal");
-                if (field.MaxItems is null or <= 0 || field.MinItems < 0 || field.MinItems > field.MaxItems)
-                    Reject("arrays require a positive maxItems and 0 <= minItems <= maxItems");
+                if (field.MaxItems <= 0 || field.MinItems < 0 || field.MinItems > field.MaxItems)
+                    Reject("expected a positive capacity and 0 <= minItems <= maxItems");
+                if (field.Layout == ArrayLayout.Sheet)
+                {
+                    if (!table) Reject("only top-level arrays can use a separate worksheet");
+                    if (field.Name.Length > 31 || field.Name is "data" or "history")
+                        Reject("invalid array worksheet name");
+                    if (field.MinItems > DetailSchema.MaxRows || field.MaxItems > DetailSchema.MaxRows)
+                        Reject("array bounds exceed the worksheet row limit");
+                    if (field.ElementType is StructSchema type && type.Fields.Any(f => f.Name is "owner_key" or "position"))
+                        Reject("owner_key and position are reserved on array worksheets");
+                }
+                else if (field.MaxItems == null) Reject("column arrays require maxItems");
             }
-            else if (field.MinItems != null || field.MaxItems != null)
-                Reject("minItems and maxItems apply only to arrays");
+            else if (field.MinItems != null || field.MaxItems != null || field.Layout != null)
+                Reject("layout, minItems and maxItems apply only to arrays");
             if (field.ElementType is StructSchema)
             {
                 if (field.Default != null || field.Min != null || field.Max != null ||

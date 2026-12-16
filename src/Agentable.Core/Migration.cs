@@ -17,14 +17,14 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
 {
     public LayoutDiff Compare(TableSchema table)
     {
-        var names = table.Layout.Columns.Select(f => f.Name).ToArray();
-        var missing = table.Layout.Columns.ExceptBy(Headers, f => f.Name).ToArray();
+        var names = table.Columns.Select(f => f.Name).ToArray();
+        var missing = table.Columns.ExceptBy(Headers, f => f.Name).ToArray();
         var extra = Headers.Except(names).Select(name =>
         {
             var old = Bindings.GetValueOrDefault(name);
             return new ExtraColumn(name, old, old?.CanDrop(table));
         }).ToArray();
-        var changed = table.Layout.Columns.Where(f => Bindings.TryGetValue(f.Name, out var previous)
+        var changed = table.Columns.Where(f => Bindings.TryGetValue(f.Name, out var previous)
             && previous != f.Binding)
             .Select(f => new SignatureChange(Bindings[f.Name], f.Binding)).ToArray();
         return new(missing, extra, changed, Headers, names,
@@ -43,7 +43,7 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
             && !request.Reorder && !request.Rekey && !request.Refresh && !request.Adopt)
             throw Conflict("Specify each migration operation or use --refresh to update the workbook formatting");
 
-        var target = table.Layout.ByName;
+        var target = table.ByName;
         var map = new Dictionary<string, string>(); // destination -> source
         var converted = new List<string>();
         var dropped = new List<string>();
@@ -96,7 +96,8 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
             Scalars.Read(target[name].Field, text);
         }
 
-        var order = request.Reorder ? target.Keys.ToArray() : map.Keys.Concat(added).ToArray();
+        var order = request.Reorder ? target.Keys.ToArray() : map.Keys.Concat(added).GroupBy(DetailSchema.Sheet)
+            .OrderBy(g => g.Key == "Data" ? 0 : 1).SelectMany(g => g).ToArray();
         return new(order, map, request with
         {
             Rename = renames, Add = added, Drop = dropped.ToArray(), Convert = converted.ToArray()
@@ -124,7 +125,7 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
 public sealed record MigrationPlan(string[] Order, IReadOnlyDictionary<string, string> SourceByTarget, Migration Operations);
 public sealed record MigrationImpact(int RowCount, string[] BeforeOrder, string[] AfterOrder,
     string[] AddedColumns, string[] DroppedColumns, long NonEmptyValuesRemoved, long ConvertedCells,
-    long FilledCells, long DefaultedCells);
+    long FilledCells, long DefaultedCells, IReadOnlyDictionary<string, int> DetailRowCounts);
 public sealed record MigrationResult(MigrationPlan Plan, MigrationImpact Impact, string? Backup);
 
 public sealed record ExtraColumn(string Name, ColumnBinding? Before, bool? Reserved);

@@ -96,9 +96,11 @@ public sealed class Workspace
         {
             var parts = spec.Split(':');
             if (parts.Length == 2) return new Field(i + 1, parts[0], schemas.ResolveType(parts[1]));
+            if (parts.Length == 3 && parts[2] == "sheet")
+                return new Field(i + 1, parts[0], schemas.ResolveType(parts[1]), Layout: ArrayLayout.Sheet);
             if (parts.Length == 3 && int.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out var max))
                 return new Field(i + 1, parts[0], schemas.ResolveType(parts[1]), MaxItems: max);
-            throw new TableError("FIELD", $"Expected name:type or name:type[]:maxItems, got '{spec}'");
+            throw new TableError("FIELD", $"Expected name:type, name:type[]:maxItems or name:type[]:sheet, got '{spec}'");
         }).ToArray();
         var schema = new TableSchema(name, index, fields, [], []);
         var folder = root;
@@ -197,7 +199,7 @@ public sealed class Workspace
     {
         if (limit < 1) throw new TableError("LIMIT", "--limit must be a positive integer");
         var table = Read(name);
-        var filter = where.Select(pair => Assignments.Predicate(table.Schema.Layout, pair.Key, pair.Value)).ToArray();
+        var filter = where.Select(pair => Assignments.Predicate(table.Schema, pair.Key, pair.Value)).ToArray();
         return table.Rows.Where(row => filter.All(matches => matches(row))).Take(limit).ToArray();
     }
 

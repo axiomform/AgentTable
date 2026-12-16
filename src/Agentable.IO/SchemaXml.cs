@@ -136,7 +136,7 @@ public sealed class SchemaXml
             else if (node.Name == "field")
             {
                 Check(node, "no", "name", "type", "comment", "default", "min", "max", "minLength", "maxLength",
-                    "unique", "minItems", "maxItems");
+                    "unique", "minItems", "maxItems", "layout");
                 var name = Required(node, "name");
                 try
                 {
@@ -149,7 +149,14 @@ public sealed class SchemaXml
                             null or "false" => false,
                             "true" => true,
                             _ => throw Bad(node, "The unique attribute must be true or false")
-                        }, OptionalNumber(node, "minItems"), OptionalNumber(node, "maxItems")));
+                        }, OptionalNumber(node, "minItems"), OptionalNumber(node, "maxItems"),
+                        (string?)node.Attribute("layout") switch
+                        {
+                            null => null,
+                            "columns" => ArrayLayout.Columns,
+                            "sheet" => ArrayLayout.Sheet,
+                            _ => throw Bad(node, "The layout attribute must be columns or sheet")
+                        }));
                 }
                 catch (TableError ex) when (ex.File == null)
                 {
@@ -217,7 +224,7 @@ public sealed class SchemaXml
             new XAttribute("name", f.Name), new XAttribute("type", f.TypeName), Attr("comment", f.Comment),
             Attr("default", f.Default), Attr("min", f.Min), Attr("max", f.Max),
             Attr("minLength", f.MinLength), Attr("maxLength", f.MaxLength), f.Unique ? Attr("unique", "true") : null,
-            Attr("minItems", f.MinItems), Attr("maxItems", f.MaxItems));
+            Attr("minItems", f.MinItems), Attr("maxItems", f.MaxItems), Attr("layout", f.Layout?.ToString().ToLowerInvariant()));
         static XAttribute? Attr(string key, object? value) => value == null ? null : new(key, value);
     }
 

@@ -32,8 +32,9 @@ try {
     & $cli -w $work row add Skill --set id=7 --set name=Echo
     & $cli -w $work row add Stage --set id=42 --set 'cost={"item_id":1001}' --set 'enemy_ids=[101,102]' `
         --set 'rewards=[{"item_id":1002,"count":5,"rarity":"RARE"},{"item_id":1001}]' `
-        --set 'info.bonus_ids=[18446744073709551615]' --set 'tiers=["COMMON","RARE"]'
-    & $cli -w $work row update Stage --key 42 --set 'rewards[0].count=7'
+        --set 'info.bonus_ids=[18446744073709551615]' --set 'tiers=["COMMON","RARE"]' `
+        --set 'drops=[{"item_id":1002,"count":7,"rarity":"RARE"}]' --set 'tags=["first","last"]'
+    & $cli -w $work row update Stage --key 42 --set 'rewards[0].count=7' --set 'drops[1].item_id=1001'
 
     $before = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
     $validation = & $cli -w $work --json validate --all-errors --max-errors 100 | ConvertFrom-Json

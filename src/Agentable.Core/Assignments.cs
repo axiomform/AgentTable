@@ -4,15 +4,73 @@ namespace Agentable.Core;
 
 public static class Assignments
 {
+    public static string Root(string path)
+    {
+        var separator = path.IndexOfAny(['[', '.']);
+        return separator < 0 ? path : path[..separator];
+    }
+
+    public sealed record DetailEdits(bool Replace, SortedDictionary<int, IReadOnlyDictionary<string, string?>> Elements);
+
+    public static DetailEdits ExpandDetail(DetailSchema detail, IReadOnlyDictionary<string, string> assignments)
+    {
+        var name = detail.Field.Name;
+        var replace = assignments.TryGetValue(name, out var text);
+        var result = new DetailEdits(replace, []);
+        if (replace)
+        {
+            if (assignments.Count > 1) throw new TableError("ASSIGNMENT", $"Overlapping assignments for {name}", field: name);
+            try
+            {
+                using var json = JsonDocument.Parse(text!);
+                if (json.RootElement.ValueKind != JsonValueKind.Array)
+                    throw new TableError("ASSIGNMENT", $"Expected a JSON array for {name}", field: name);
+                var length = json.RootElement.GetArrayLength();
+                if (length < detail.Field.MinItems || length > (detail.Field.MaxItems ?? DetailSchema.MaxRows))
+                    throw new TableError("ARRAY_LENGTH", $"Invalid array length {length} for {name}", field: name);
+                foreach (var element in json.RootElement.EnumerateArray())
+                {
+                    var entry = new Dictionary<string, string> { [name] = element.GetRawText() };
+                    result.Elements.Add(result.Elements.Count, Expand(detail.Layout, entry, jsonLiterals: true));
+                }
+            }
+            catch (JsonException ex)
+            {
+                throw new TableError("ASSIGNMENT", $"Invalid JSON for {name}: {ex.Message}", field: name);
+            }
+        }
+        else
+        {
+            Dictionary<int, Dictionary<string, string>> grouped = [];
+            foreach (var (path, value) in assignments)
+            {
+                var (index, normalized) = DetailPath(detail, path);
+                if (!grouped.TryGetValue(index, out var item)) grouped[index] = item = [];
+                item.Add(normalized, value);
+            }
+            foreach (var (index, item) in grouped) result.Elements.Add(index, Expand(detail.Layout, item));
+        }
+        return result;
+    }
+
+    private static (int Index, string Normalized) DetailPath(DetailSchema detail, string path)
+    {
+        var head = path.Split('.', 2)[0];
+        var part = PathPart.Parse(head);
+        if (part.Index is not int index || index < 0 || index >= detail.Field.MaxItems)
+            throw new TableError("UNKNOWN_FIELD", $"Expected a valid array index in '{path}'", field: path);
+        return (index, part.Name + path[head.Length..]);
+    }
+
     // Composite literals replace the entire subtree, including trailing array slots and omitted defaults.
     public static IReadOnlyDictionary<string, string?> Expand(WorkbookLayout layout,
-        IReadOnlyDictionary<string, string> assignments)
+        IReadOnlyDictionary<string, string> assignments, bool jsonLiterals = false)
     {
         Dictionary<string, string?> cells = [];
         foreach (var (path, text) in assignments)
         {
             var node = layout.Find(path);
-            if (node.Children.Count == 0)
+            if (node.Children.Count == 0 && !jsonLiterals)
             {
                 Add(path, text);
                 continue;
@@ -88,11 +146,13 @@ public static class Assignments
         }
     }
 
-    public static Func<DataRow, bool> Predicate(WorkbookLayout layout, string path, string text)
+    public static Func<DataRow, bool> Predicate(TableSchema table, string path, string text)
     {
-        if (!layout.ByName.TryGetValue(path, out var column))
+        var field = table.Details.TryGetValue(Root(path), out var detail)
+            ? detail.Layout.ByName.GetValueOrDefault(DetailPath(detail, path).Normalized) : table.Layout.ByName.GetValueOrDefault(path);
+        if (field == null)
             throw new TableError("UNKNOWN_FIELD", $"Expected a scalar or enum path, got '{path}'", field: path);
-        var expected = Scalars.Parse(column.Field, text);
+        var expected = Scalars.Parse(field.Field, text);
         var parts = path.Split('.').Select(PathPart.Parse).ToArray();
         return row =>
         {

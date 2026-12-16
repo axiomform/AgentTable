@@ -9,8 +9,9 @@ public readonly record struct PathPart(string Name, int? Index)
     {
         var mark = text.IndexOf('[');
         if (mark < 0) return new(text, null);
+        if (text[mark..] == "[]") return new(text[..mark], -1);
         if (text.EndsWith(']') && int.TryParse(text.AsSpan(mark + 1, text.Length - mark - 2),
-                NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index < LayoutCompiler.MaxColumns &&
+                NumberStyles.None, CultureInfo.InvariantCulture, out var index) && index < DetailSchema.MaxRows &&
             text[mark..] == $"[{index}]")
             return new(text[..mark], index);
         throw new TableError("FIELD_NAME", $"Invalid array index in '{text}'");
@@ -21,7 +22,13 @@ public readonly record struct PathPart(string Name, int? Index)
         var parts = path.Split('.');
         if (parts.Length > LayoutCompiler.MaxDepth + 1)
             throw new TableError("FIELD_NAME", $"Field path '{path}' is too deep");
-        foreach (var part in parts) Names.CheckField(Parse(part).Name);
+        foreach (var part in parts)
+        {
+            var token = Parse(part);
+            if (token.Index is < 0 or >= LayoutCompiler.MaxColumns)
+                throw new TableError("FIELD_NAME", $"Invalid column index in '{path}'");
+            Names.CheckField(token.Name);
+        }
     }
 }
 

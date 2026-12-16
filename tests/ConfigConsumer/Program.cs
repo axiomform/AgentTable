@@ -36,7 +36,8 @@ if (!cost.Equals(monster.Reward) || !cost.HasCount || cost.Count != 1 || !cost.H
     cost.Rarity != Rarity.Unspecified || !stage.EnemyIds.SequenceEqual([101, 102]) || stage.Rewards.Count != 2 ||
     stage.Rewards[0].Count != 7 || stage.Rewards[0].Rarity != Rarity.Rare || !stage.Rewards[1].Equals(cost) ||
     !stage.Info.HasKind || stage.Info.Kind != StageRow.Types.StageKind.Normal ||
-    stage.Info.BonusIds.Single() != ulong.MaxValue || !stage.Tiers.SequenceEqual([Rarity.Common, Rarity.Rare]))
+    stage.Info.BonusIds.Single() != ulong.MaxValue || !stage.Tiers.SequenceEqual([Rarity.Common, Rarity.Rare]) ||
+    !stage.Drops.SequenceEqual(stage.Rewards) || !stage.Tags.SequenceEqual(["first", "last"]))
     throw new InvalidDataException("The consumer read unexpected structured values or enum presence.");
 
 Console.WriteLine("Verified five tables, nine rows, shared types, enum presence and ProtoJSON round trips.");

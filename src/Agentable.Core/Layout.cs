@@ -5,6 +5,47 @@ public sealed record ColumnSchema(Field Field, ColumnBinding Binding)
     public string Name => Binding.Name;
 }
 
+// Each row on a detail sheet stores one element. The [] marker belongs to layout paths only.
+public sealed class DetailSchema
+{
+    public const int MaxRows = 1_048_575;
+    public static readonly Field Position = new(0, "position", new ScalarFieldType(ScalarType.Int),
+        Min: "0", Max: (MaxRows - 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    public Field Field { get; }
+    public WorkbookLayout Layout { get; }
+    public IReadOnlyList<ColumnSchema> Columns { get; }
+
+    public DetailSchema(Field field)
+    {
+        Field = field;
+        Layout = LayoutCompiler.Compile([field.AsElement()], "");
+        if (Layout.Columns.Count + 2 > LayoutCompiler.MaxColumns)
+            throw new TableError("SCHEMA_SIZE", $"Worksheet {field.Name} needs space for owner_key and position");
+        Columns = Layout.Columns.Select(c =>
+        {
+            var name = c.Name.Insert(field.Name.Length, "[]");
+            var binding = c.Binding with
+            {
+                Name = name, NumberPath = c.Binding.NumberPath.Insert(field.No.ToString().Length, "[]")
+            };
+            return new ColumnSchema(c.Field with { Name = name }, binding);
+        }).ToArray();
+    }
+
+    public static string Sheet(string path)
+    {
+        var marker = path.IndexOf("[]", StringComparison.Ordinal);
+        return marker < 0 ? "Data" : path[..marker];
+    }
+
+    public static string Header(string path)
+    {
+        var marker = path.IndexOf("[]", StringComparison.Ordinal);
+        if (marker < 0) return path;
+        return marker + 2 == path.Length ? "value" : path[(marker + 3)..];
+    }
+}
+
 // A node covers a contiguous range in schema order, regardless of physical Excel column order.
 public sealed record ValueNode(string Path, Field Field, int Start, int Width, IReadOnlyList<ValueNode> Children);
 

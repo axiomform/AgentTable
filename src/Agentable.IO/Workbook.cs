@@ -3,7 +3,7 @@ using ClosedXML.Excel;
 
 namespace Agentable.IO;
 
-public sealed class Workbook : IDisposable
+public sealed partial class Workbook : IDisposable
 {
     private readonly XLWorkbook book;
     private readonly MemoryStream source;
@@ -25,10 +25,8 @@ public sealed class Workbook : IDisposable
         try
         {
             book = new XLWorkbook(source);
-            if (book.Worksheets.Count != 1 || book.Worksheet(1).Name != "Data")
-                throw new TableError("SHEET", "The workbook must contain exactly one worksheet named Data");
-            sheet = book.Worksheet(1);
-            Layout = WorkbookFormat.Inspect(book, sheet, schema.Layout);
+            Layout = WorkbookFormat.Inspect(book, schema);
+            sheet = book.Worksheet("Data");
         }
         catch (Exception ex)
         {
@@ -46,8 +44,7 @@ public sealed class Workbook : IDisposable
     public static void Create(string path, TableSchema schema)
     {
         using var book = new XLWorkbook();
-        var sheet = book.AddWorksheet("Data");
-        WorkbookFormat.Apply(book, sheet, schema, schema.Layout.Columns.Select(f => f.Name).ToArray());
+        WorkbookFormat.Apply(book, schema, schema.Columns.Select(f => f.Name).ToArray());
         using var buffer = new MemoryStream();
         book.SaveAs(buffer);
         var bytes = buffer.ToArray();
@@ -56,7 +53,10 @@ public sealed class Workbook : IDisposable
         SafeFiles.Create(path, bytes);
     }
 
-    private sealed record SourceColumn(string Name, int Column);
+    private sealed record SourceColumn(string Name, int Column)
+    {
+        public string Sheet => DetailSchema.Sheet(Name);
+    }
 
     public TableData Read() => new(schema, ReadRows().ToArray());
 
@@ -72,45 +72,65 @@ public sealed class Workbook : IDisposable
                 $"extra columns [{string.Join(",", diff.Extra.Select(f => f.Name))}], " +
                 $"changed signatures [{string.Join(",", diff.Changed.Select(f => f.Before.Name))}]", path);
 
-        var columns = ColumnMap();
         assembler ??= new ValueAssembler(schema.Layout);
+        var data = ReadData(assembler, origins, errors);
+        return schema.Details.Count == 0 ? data : JoinDetails(data, assembler, origins, errors);
+    }
+
+    private IEnumerable<DataRow> ReadData(ValueAssembler assembler, IReadOnlyDictionary<string, SourceColumn>? origins,
+        ValidationErrors? errors)
+    {
+        var columns = ColumnMap();
         var spec = schema.Layout.Columns;
         var inputs = new CellInput[spec.Count];
         var physical = spec.Select(c => columns[c.Name]).ToArray();
-        foreach (var row in DataRows())
+        foreach (var row in DataRows(sheet))
         {
-            for (int i = 0; i < spec.Count; i++)
-            {
-                var cell = sheet.Cell(row, physical[i]);
-                try { inputs[i] = new(CellText(cell, spec[i].Field.Scalar)); }
-                catch (TableError ex) { inputs[i] = new(null, ex); }
-            }
-            var result = assembler.Read(row, inputs, (i, ex) =>
-            {
-                var error = Locate(ex, sheet.Cell(row, physical[i]), spec[i].Name, origins);
-                if (errors == null) throw error;
-                errors.Add(error);
-                return errors.Full;
-            });
+            var result = ReadValues(sheet, row, assembler, spec, inputs, physical, origins, errors);
             if (errors?.Full == true) yield break;
             if (result != null) yield return result;
         }
     }
 
-    private TableError Locate(TableError error, IXLCell cell, string field, IReadOnlyDictionary<string, SourceColumn>? origins)
+    private DataRow? ReadValues(IXLWorksheet sourceSheet, int row, ValueAssembler assembler,
+        IReadOnlyList<ColumnSchema> spec, CellInput[] inputs, int[] physical,
+        IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors)
     {
-        if (origins == null) return new(error.Code, error.Message, path, "Data!" + cell.Address, field);
-        var row = cell.Address.RowNumber;
-        if (!origins.TryGetValue(field, out var origin))
-            return new(error.Code, error.Message, path, $"Data!{row}:{row}", field);
-        var column = XLHelper.GetColumnLetterFromNumber(origin.Column);
-        return new(error.Code, error.Message, path, $"Data!{column}{row}", origin.Name);
+        for (int i = 0; i < spec.Count; i++)
+        {
+            var cell = sourceSheet.Cell(row, physical[i]);
+            try { inputs[i] = new(CellText(cell, spec[i].Field.Scalar)); }
+            catch (TableError ex) { inputs[i] = new(null, ex); }
+        }
+        return assembler.Read(row, inputs, (i, ex) =>
+            Report(Locate(ex, sourceSheet.Cell(row, physical[i]), spec[i].Name, origins), errors));
     }
 
-    private Dictionary<string, int> ColumnMap() =>
-        Layout.Headers.Select((name, i) => (name, i)).ToDictionary(x => x.name, x => x.i + 1);
+    private static bool Report(TableError error, ValidationErrors? errors)
+    {
+        if (errors == null) throw error;
+        errors.Add(error);
+        return errors.Full;
+    }
 
-    private int[] DataRows() => sheet.RowsUsed(XLCellsUsedOptions.Contents)
+    private TableError Locate(TableError error, IXLCell cell, string field, IReadOnlyDictionary<string, SourceColumn>? origins)
+    {
+        if (origins == null) return new(error.Code, error.Message, path, cell.Worksheet.Name + "!" + cell.Address, field);
+        var row = cell.Address.RowNumber;
+        if (!origins.TryGetValue(field, out var origin))
+            return new(error.Code, error.Message, path, $"{SourceSheet(cell.Worksheet.Name, origins)}!{row}:{row}", field);
+        var column = XLHelper.GetColumnLetterFromNumber(origin.Column);
+        return new(error.Code, error.Message, path, $"{origin.Sheet}!{column}{row}", origin.Name);
+    }
+
+    private static string SourceSheet(string name, IReadOnlyDictionary<string, SourceColumn>? origins) =>
+        origins?.FirstOrDefault(p => DetailSchema.Sheet(p.Key) == name).Value?.Sheet ?? name;
+
+    private Dictionary<string, int> ColumnMap() => Layout.Headers.GroupBy(DetailSchema.Sheet)
+        .SelectMany(g => g.Select((name, i) => (name, column: i + (g.Key == "Data" ? 1 : 3))))
+        .ToDictionary(x => x.name, x => x.column);
+
+    private static int[] DataRows(IXLWorksheet sheet) => sheet.RowsUsed(XLCellsUsedOptions.Contents)
         .Select(r => r.RowNumber()).Where(n => n > 1).ToArray();
 
     private static string? CellText(IXLCell cell, ScalarType? type, ScalarType? target = null)
@@ -172,85 +192,50 @@ public sealed class Workbook : IDisposable
         }
         catch (TableError ex)
         {
-            throw new TableError(ex.Code, ex.Message, path, "Data!" + cell.Address, name);
+            throw new TableError(ex.Code, ex.Message, path, cell.Worksheet.Name + "!" + cell.Address, name);
         }
     }
-
-    public MigrationResult Migrate(Migration request, string backupDirectory, bool dryRun)
-    {
-        var plan = Layout.Plan(schema, request);
-        request = plan.Operations;
-        var beforeOrder = Layout.Headers;
-        var columns = ColumnMap();
-        var origins = plan.SourceByTarget.ToDictionary(p => p.Key, p => new SourceColumn(p.Value, columns[p.Value]));
-        var target = schema.Layout.ByName;
-        var fields = plan.Order.Select(name => target[name].Field).ToArray();
-        var conversions = request.Convert.ToHashSet();
-        var added = plan.Order.Except(origins.Keys).ToArray();
-        var dropped = beforeOrder.Intersect(request.Drop).ToArray();
-        var fills = added.ToDictionary(name => name, name => AsCell(target[name].Field, request.Fill.GetValueOrDefault(name)));
-        int width = Math.Max(columns.Count, fields.Length);
-        var rows = DataRows();
-        long removed = 0, converted = 0, filled = 0;
-        var values = new XLCellValue[fields.Length];
-        foreach (var row in rows)
-        {
-            foreach (var name in dropped)
-                if (!IsEmpty(MigrationValue(sheet.Cell(row, columns[name]), name, null))) removed++;
-
-            for (int i = 0; i < fields.Length; i++)
-            {
-                var field = fields[i];
-                if (origins.TryGetValue(field.Name, out var from))
-                {
-                    var convert = conversions.Contains(field.Name);
-                    values[i] = MigrationValue(sheet.Cell(row, from.Column), from.Name, convert ? field : null);
-                    if (convert && !IsEmpty(values[i])) converted++;
-                }
-                else
-                {
-                    values[i] = fills[field.Name];
-                    if (!IsEmpty(values[i])) filled++;
-                }
-            }
-            if (values.All(IsEmpty))
-                throw new TableError("EMPTY_ROW", $"The migration would leave row {row} empty", path);
-            for (int i = 0; i < width; i++)
-                SetLiteral(sheet.Cell(row, i + 1), i < fields.Length ? values[i] : default);
-        }
-
-        sheet.Range(1, 1, 1, width).Clear(XLClearOptions.All);
-        WorkbookFormat.Apply(book, sheet, schema, plan.Order);
-        Layout = WorkbookFormat.Inspect(book, sheet, schema.Layout);
-        var assembler = new ValueAssembler(schema.Layout);
-        var bytes = SerializeVerified(origins, assembler);
-        var impact = new MigrationImpact(rows.Length, beforeOrder, plan.Order, added, dropped,
-            removed, converted, filled, assembler.DefaultedCells);
-        return new(plan, impact, dryRun ? null : SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory));
-    }
-
     public void WriteRow(int? row, IReadOnlyDictionary<string, string> values)
     {
         var columns = ColumnMap();
         int number = row ?? (sheet.LastRowUsed(XLCellsUsedOptions.Contents)!.RowNumber() + 1);
+        if (number > XLHelper.MaxRowNumber) throw new TableError("SCHEMA_SIZE", "No free rows at the end of Data", path);
         if (row == null && !values.ContainsKey(schema.Index))
             throw new TableError("REQUIRED", $"Missing primary key {schema.Index}", path);
         if (row != null && values.ContainsKey(schema.Index))
             throw new TableError("IMMUTABLE_KEY", "The update command cannot change the primary key", path);
-        foreach (var (name, text) in Assignments.Expand(schema.Layout, values))
+        var data = values.Where(p => !schema.Details.ContainsKey(Assignments.Root(p.Key))).ToDictionary();
+        foreach (var (name, text) in Assignments.Expand(schema.Layout, data))
         {
             var field = schema.Layout.ByName[name].Field;
             SetLiteral(sheet.Cell(number, columns[name]), AsCell(field, text));
         }
         if (row == null && sheet.Row(number).IsEmpty(XLCellsUsedOptions.Contents))
             throw new TableError("REQUIRED", "Cannot add an empty row", path);
-        WorkbookFormat.UpdateFilter(sheet, columns.Count);
+        foreach (var group in values.ExceptBy(data.Keys, p => p.Key).GroupBy(p => Assignments.Root(p.Key)))
+        {
+            var detail = schema.Details[group.Key];
+            var edits = Assignments.ExpandDetail(detail, group.ToDictionary());
+            var key = Scalars.Read(schema.Key, CellText(sheet.Cell(number, columns[schema.Index]), schema.Key.Scalar));
+            WriteDetails(detail, key, edits, columns);
+        }
+        WorkbookFormat.UpdateFilter(sheet, schema.Layout.Columns.Count);
     }
 
     public void DeleteRow(int row)
     {
+        if (schema.Details.Count != 0)
+        {
+            var key = Scalars.Read(schema.Key, CellText(sheet.Cell(row, ColumnMap()[schema.Index]), schema.Key.Scalar));
+            foreach (var detail in schema.Details.Values)
+            {
+                var target = book.Worksheet(detail.Field.Name);
+                foreach (var number in OwnedRows(target, key).Values.OrderDescending()) target.Row(number).Delete();
+                WorkbookFormat.UpdateFilter(target, detail.Columns.Count + 2);
+            }
+        }
         sheet.Row(row).Delete();
-        WorkbookFormat.UpdateFilter(sheet, Layout.Headers.Length);
+        WorkbookFormat.UpdateFilter(sheet, schema.Layout.Columns.Count);
     }
 
     public string Save(string backupDirectory) =>
@@ -259,6 +244,7 @@ public sealed class Workbook : IDisposable
     private byte[] SerializeVerified(IReadOnlyDictionary<string, SourceColumn>? origins = null, ValueAssembler? assembler = null)
     {
         var before = ReadRows(origins, assembler: assembler).ToArray();
+        var links = DetailLinks().ToArray();
         using var buffer = new MemoryStream();
         book.SaveAs(buffer);
         var bytes = buffer.ToArray();
@@ -274,7 +260,7 @@ public sealed class Workbook : IDisposable
                 throw Changed();
             index++;
         }
-        if (index != before.Length) throw Changed();
+        if (index != before.Length || !links.SequenceEqual(check.DetailLinks())) throw Changed();
         return bytes;
 
         TableError Changed() => new("ROUNDTRIP", "Saving changed the workbook data", path);

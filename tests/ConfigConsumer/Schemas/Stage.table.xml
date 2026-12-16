@@ -13,4 +13,6 @@
   <field no="4" name="rewards" type="ItemStack[]" maxItems="3" />
   <field no="5" name="info" type="Info" />
   <field no="6" name="tiers" type="Rarity[]" maxItems="2" />
+  <field no="7" name="drops" type="ItemStack[]" layout="sheet" />
+  <field no="8" name="tags" type="string[]" layout="sheet" />
 </table>
