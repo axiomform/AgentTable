@@ -5,6 +5,8 @@ namespace Agentable.Application;
 
 public sealed record TableSource(TableSchema Schema, string Xml, string Xlsx);
 public sealed record RowChange(object Key, string Backup);
+public sealed record TableSummary(string Table, int Rows);
+public sealed record ValidationReport(IReadOnlyList<TableSummary> Tables, IReadOnlyList<TableError> Errors);
 
 public sealed class Workspace
 {
@@ -12,16 +14,26 @@ public sealed class Workspace
     private readonly string root;
     private string Backups => Path.Combine(root, ".agentable", "backups");
 
-    public Workspace(string directory)
+    public Workspace(string directory) : this(directory, null) { }
+
+    private Workspace(string directory, ValidationErrors? errors)
     {
         root = Path.GetFullPath(directory);
         if (!Directory.Exists(root)) throw new TableError("WORKSPACE", "Workspace directory does not exist", root);
         foreach (var file in Discover(root).Order(StringComparer.Ordinal))
         {
-            var schema = SchemaXml.Load(file);
-            var xlsx = Path.Combine(Path.GetDirectoryName(file)!, schema.Name + ".xlsx");
-            if (!sources.TryAdd(schema.Name, new(schema, file, xlsx)))
-                throw new TableError("DUPLICATE_TABLE", $"Table {schema.Name} is already defined in {sources[schema.Name].Xml}", file);
+            try
+            {
+                var schema = SchemaXml.Load(file);
+                var xlsx = Path.Combine(Path.GetDirectoryName(file)!, schema.Name + ".xlsx");
+                if (!sources.TryAdd(schema.Name, new(schema, file, xlsx)))
+                    throw new TableError("DUPLICATE_TABLE", $"Table {schema.Name} is already defined in {sources[schema.Name].Xml}", file);
+            }
+            catch (Exception ex) when (errors != null && CanReport(ex))
+            {
+                errors.Add(ex as TableError ?? new("IO", ex.Message, file));
+                if (errors.Full) break;
+            }
         }
     }
 
@@ -118,8 +130,37 @@ public sealed class Workspace
 
     public IReadOnlyList<TableData> LoadAll()
     {
-        if (sources.Count == 0) throw new TableError("EMPTY", "No *.table.xml files found", root);
+        if (sources.Count == 0) throw Empty();
         return sources.Keys.Select(Read).ToArray();
+    }
+
+    private TableError Empty() => new("EMPTY", "No *.table.xml files found", root);
+
+    private static bool CanReport(Exception error) =>
+        error is TableError or IOException or UnauthorizedAccessException or InvalidDataException;
+
+    public static ValidationReport Validate(string directory, int maxErrors = 1)
+    {
+        var errors = new ValidationErrors(maxErrors);
+        var workspace = new Workspace(directory, errors);
+        if (workspace.sources.Count == 0 && errors.Items.Count == 0) errors.Add(workspace.Empty());
+        List<TableSummary> tables = [];
+        foreach (var source in workspace.sources.Values)
+        {
+            if (errors.Full) break;
+            try
+            {
+                using var workbook = Open(source);
+                var previous = errors.Items.Count;
+                var rows = workbook.Validate(errors);
+                if (errors.Items.Count == previous) tables.Add(new(source.Schema.Name, rows));
+            }
+            catch (Exception ex) when (CanReport(ex))
+            {
+                errors.Add(ex as TableError ?? new("IO", ex.Message, source.Xlsx));
+            }
+        }
+        return new(tables, errors.Items);
     }
 
     public DataRow Get(string name, string key) => Lookup(Read(name), key);

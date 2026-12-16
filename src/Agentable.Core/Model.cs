@@ -11,6 +11,26 @@ public sealed class TableError(string code, string message, string? file = null,
     public string? Field { get; } = field;
 }
 
+public sealed class ValidationErrors
+{
+    private readonly List<TableError> errors = [];
+    private readonly int limit;
+
+    public ValidationErrors(int limit)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
+        this.limit = limit;
+    }
+
+    public IReadOnlyList<TableError> Items => errors;
+    public bool Full => errors.Count >= limit;
+
+    public void Add(TableError error)
+    {
+        if (!Full) errors.Add(error);
+    }
+}
+
 public enum ScalarType { Bool, Int, UInt, Long, ULong, Float, Double, String }
 
 public sealed record Field(int No, string Name, ScalarType Type, string? Comment = null,

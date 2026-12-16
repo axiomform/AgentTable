@@ -25,10 +25,12 @@ public sealed class CliApp
     };
     private readonly Option<bool> json = new("--json") { Description = "Return machine-readable JSON", Recursive = true };
     private readonly TextWriter output;
+    private readonly TextWriter error;
 
-    private CliApp(TextWriter output)
+    private CliApp(TextWriter output, TextWriter error)
     {
         this.output = output;
+        this.error = error;
         root.Options.OfType<HelpOption>().Single().Description = "Show help and usage information";
         root.Options.OfType<VersionOption>().Single().Description = "Show version information";
         root.Add(workspace);
@@ -36,8 +38,7 @@ public sealed class CliApp
         RegisterSchemas();
         RegisterWorkbooks();
         RegisterRows();
-        Bind(root, new("validate", "Validate all XML schemas, workbooks, and rows"), (ws, _) =>
-            ws.LoadAll().Select(t => new { table = t.Schema.Name, rows = t.Rows.Count }));
+        RegisterValidation();
         var proto = Required("--proto-out", "Output directory for .proto files");
         var data = Required("--json-out", "Output directory for ProtoJSON files");
         Bind(root, new("generate", "Validate all tables and generate .proto and ProtoJSON files") { proto, data }, (ws, p) =>
@@ -46,16 +47,18 @@ public sealed class CliApp
 
     public static int Run(string[] args, TextWriter output, TextWriter error)
     {
-        var app = new CliApp(output);
-        var result = app.root.Parse(args);
-        var machine = result.GetValue(app.json);
+        var app = new CliApp(output, error);
+        var machine = false;
         var uiCulture = CultureInfo.CurrentUICulture;
         try
         {
+            CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+            var result = app.root.Parse(args);
+            machine = result.GetValue(app.json);
             if (result.Errors.Count > 0)
                 return Fail(2, new("ARGUMENT", string.Join(Environment.NewLine, result.Errors.Select(e => e.Message))));
-            if (result.Action is HelpAction)
-                CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
+            if (result.Action is not HelpAction)
+                CultureInfo.CurrentUICulture = uiCulture;
             return result.Invoke(new InvocationConfiguration
             {
                 Output = output,
@@ -77,20 +80,54 @@ public sealed class CliApp
             CultureInfo.CurrentUICulture = uiCulture;
         }
 
-        int Fail(int exitCode, TableError ex)
+        int Fail(int exitCode, TableError ex) => app.PrintErrors(machine, exitCode, [ex]);
+    }
+
+    private int PrintErrors(bool machine, int exitCode, IReadOnlyList<TableError> errors)
+    {
+        if (machine)
         {
-            if (machine)
-            {
-                var diagnostic = new { ex.Code, ex.Message, ex.File, ex.Location, ex.Field };
-                output.WriteLine(JsonSerializer.Serialize(new { success = false, diagnostics = new[] { diagnostic } }, Json));
-            }
-            else
+            var diagnostics = errors.Select(ex => new { ex.Code, ex.Message, ex.File, ex.Location, ex.Field });
+            output.WriteLine(JsonSerializer.Serialize(new { success = false, diagnostics }, Json));
+        }
+        else
+        {
+            foreach (var ex in errors)
             {
                 var where = string.Join(" ", new[] { ex.File, ex.Location, ex.Field }.Where(s => s != null));
                 error.WriteLine($"[{ex.Code}] {where} {ex.Message}");
             }
-            return exitCode;
         }
+        return exitCode;
+    }
+
+    private void RegisterValidation()
+    {
+        var all = new Option<bool>("--all-errors") { Description = "Collect independent schema, workbook and cell errors" };
+        var max = new Option<int>("--max-errors")
+        {
+            Description = "Stop after this many errors across the workspace (requires --all-errors)",
+            Arity = ArgumentArity.ExactlyOne
+        };
+        var validate = new Command("validate", "Validate all XML schemas, workbooks, and rows") { all, max };
+        validate.SetAction(p =>
+        {
+            var limit = p.GetValue(all) ? int.MaxValue : 1;
+            if (p.GetResult(max) != null)
+            {
+                if (!p.GetValue(all))
+                    return PrintErrors(p.GetValue(json), 2, [new("ARGUMENT", "--max-errors requires --all-errors")]);
+                limit = p.GetValue(max);
+                if (limit < 1)
+                    return PrintErrors(p.GetValue(json), 2, [new("ARGUMENT", "--max-errors must be a positive integer")]);
+            }
+            var report = Workspace.Validate(p.GetValue(workspace)!, limit);
+            if (report.Errors.Count > 0)
+                return PrintErrors(p.GetValue(json), report.Errors.Any(e => e.Code == "IO") ? 4 : 3, report.Errors);
+            Print(p, report.Tables);
+            return 0;
+        });
+        root.Add(validate);
     }
 
     private void Print(ParseResult parse, object data)

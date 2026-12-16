@@ -22,18 +22,24 @@ public sealed class Workbook : IDisposable
         original = bytes;
         // ClosedXML reads the original package again when saving to another stream.
         source = new MemoryStream(bytes, writable: false);
-        book = new XLWorkbook(source);
         try
         {
+            book = new XLWorkbook(source);
             if (book.Worksheets.Count != 1 || book.Worksheet(1).Name != "Data")
                 throw new TableError("SHEET", "The workbook must contain exactly one worksheet named Data");
             sheet = book.Worksheet(1);
             Layout = WorkbookFormat.Inspect(book, sheet);
         }
-        catch (TableError ex)
+        catch (Exception ex)
         {
-            Dispose();
-            throw new TableError(ex.Code, ex.Message, path, ex.Location, ex.Field);
+            book?.Dispose();
+            source.Dispose();
+            if (ex is TableError error)
+                throw new TableError(error.Code, error.Message, path, error.Location, error.Field);
+            if (ex is FileFormatException or InvalidDataException or System.Xml.XmlException
+                or DocumentFormat.OpenXml.Packaging.OpenXmlPackageException)
+                throw new TableError("XLSX", ex.Message, path);
+            throw;
         }
     }
 
@@ -54,7 +60,10 @@ public sealed class Workbook : IDisposable
 
     public TableData Read() => new(schema, ReadRows().ToArray());
 
-    private IEnumerable<DataRow> ReadRows(IReadOnlyDictionary<string, SourceColumn>? origins = null)
+    public int Validate(ValidationErrors errors) => ReadRows(errors: errors).Count();
+
+    private IEnumerable<DataRow> ReadRows(IReadOnlyDictionary<string, SourceColumn>? origins = null,
+        ValidationErrors? errors = null)
     {
         var diff = Layout.Compare(schema);
         if (diff.NeedsSync)
@@ -68,7 +77,7 @@ public sealed class Workbook : IDisposable
             .ToDictionary(f => f.Name, _ => new Dictionary<object, int>());
         foreach (var row in DataRows())
         {
-            Dictionary<string, object> values = [];
+            var values = new Dictionary<string, object>(schema.Fields.Count);
             foreach (var field in schema.Fields)
             {
                 var cell = sheet.Cell(row, columns[field.Name]);
@@ -83,16 +92,24 @@ public sealed class Workbook : IDisposable
                 }
                 catch (TableError ex)
                 {
-                    if (origins == null)
-                        throw new TableError(ex.Code, ex.Message, path, "Data!" + cell.Address, field.Name);
-                    if (!origins.TryGetValue(field.Name, out var origin))
-                        throw new TableError(ex.Code, ex.Message, path, $"Data!{row}:{row}", field.Name);
-                    var column = XLHelper.GetColumnLetterFromNumber(origin.Column);
-                    throw new TableError(ex.Code, ex.Message, path, $"Data!{column}{row}", origin.Name);
+                    var error = Locate(ex, cell, field.Name, origins);
+                    if (errors == null) throw error;
+                    errors.Add(error);
+                    if (errors.Full) yield break;
                 }
             }
-            yield return new(row, values);
+            if (values.Count == schema.Fields.Count) yield return new(row, values);
         }
+    }
+
+    private TableError Locate(TableError error, IXLCell cell, string field, IReadOnlyDictionary<string, SourceColumn>? origins)
+    {
+        if (origins == null) return new(error.Code, error.Message, path, "Data!" + cell.Address, field);
+        var row = cell.Address.RowNumber;
+        if (!origins.TryGetValue(field, out var origin))
+            return new(error.Code, error.Message, path, $"Data!{row}:{row}", field);
+        var column = XLHelper.GetColumnLetterFromNumber(origin.Column);
+        return new(error.Code, error.Message, path, $"Data!{column}{row}", origin.Name);
     }
 
     private Dictionary<string, int> ColumnMap() =>

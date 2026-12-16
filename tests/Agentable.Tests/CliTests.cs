@@ -8,6 +8,12 @@ public sealed class CliTests : TestWorkspace
 {
     private JsonElement Invoke(int expected, params string[] args)
     {
+        var result = RunJson(expected, args);
+        return expected == 0 ? result.GetProperty("data") : result.GetProperty("diagnostics")[0];
+    }
+
+    private JsonElement RunJson(int expected, params string[] args)
+    {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
         int code = CliApp.Run(["-w", Root, "--json", .. args], stdout, stderr);
@@ -15,7 +21,7 @@ public sealed class CliTests : TestWorkspace
         Assert.Empty(stderr.ToString());
         var result = JsonSerializer.Deserialize<JsonElement>(stdout.ToString());
         Assert.Equal(expected == 0, result.GetProperty("success").GetBoolean());
-        return expected == 0 ? result.GetProperty("data") : result.GetProperty("diagnostics")[0];
+        return result;
     }
 
     [Fact]
@@ -189,6 +195,50 @@ public sealed class CliTests : TestWorkspace
         Assert.Equal(original, File.ReadAllBytes(Xlsx));
         Invoke(0, "xlsx", "sync", "Item", "--rename", "price=sell_price");
         Assert.Equal(100, Invoke(0, "row", "get", "Item", "--key", "1").GetProperty("sell_price").GetInt32());
+    }
+
+    [Fact]
+    public void AllErrorsUsesOneDiagnosticArrayAndRespectsTheWorkspaceLimit()
+    {
+        Seed();
+        Invoke(0, "schema", "create", "Missing");
+        Replace("min=\"0\" default=\"0\"", "max=\"50\" default=\"0\"");
+        File.WriteAllText(Path.Combine(Root, "Other.table.xml"), "<other/>");
+        Assert.Equal(1, RunJson(3, "validate").GetProperty("diagnostics").GetArrayLength());
+        var all = RunJson(3, "validate", "--all-errors");
+        Assert.False(all.TryGetProperty("data", out _));
+        var diagnostics = all.GetProperty("diagnostics");
+        Assert.Equal(3, diagnostics.GetArrayLength());
+        Assert.Equal("XML", diagnostics[0].GetProperty("code").GetString());
+        Assert.Equal("Data!C2", diagnostics[1].GetProperty("location").GetString());
+        Assert.Equal("XLSX_MISSING", diagnostics[2].GetProperty("code").GetString());
+        var bounded = RunJson(3, "validate", "--all-errors", "--max-errors", "2").GetProperty("diagnostics");
+        Assert.Equal(2, bounded.GetArrayLength());
+        Assert.Equal(diagnostics[1].GetRawText(), bounded[1].GetRawText());
+    }
+
+    [Fact]
+    public void ValidateRejectsInvalidLimitsAndPreservesSuccessfulOutput()
+    {
+        Assert.Equal("EMPTY", Invoke(3, "validate", "--all-errors").GetProperty("code").GetString());
+        Invoke(2, "validate", "--max-errors", "2");
+        Invoke(2, "validate", "--all-errors", "--max-errors");
+        foreach (var value in new[] { "0", "-1", "lots", "2147483648" })
+            Assert.Equal("ARGUMENT", Invoke(2, "validate", "--all-errors", "--max-errors", value).GetProperty("code").GetString());
+        Seed();
+        Assert.Equal(Invoke(0, "validate").GetRawText(), Invoke(0, "validate", "--all-errors").GetRawText());
+    }
+
+    [Fact]
+    public void FileErrorsKeepTheirExitCodeAlongsideDataErrors()
+    {
+        Seed();
+        Invoke(0, "schema", "create", "Missing");
+        using var locked = File.Open(Xlsx, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        var diagnostics = RunJson(4, "validate", "--all-errors").GetProperty("diagnostics");
+        Assert.Equal("IO", diagnostics[0].GetProperty("code").GetString());
+        Assert.Equal(Xlsx, diagnostics[0].GetProperty("file").GetString());
+        Assert.Equal("XLSX_MISSING", diagnostics[1].GetProperty("code").GetString());
     }
 
     [Fact]
