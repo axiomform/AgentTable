@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>agentable</AssemblyName>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>agentable</ToolCommandName>
+    <Version>1.0.0</Version>
+    <Description>XML and XLSX table editor and generator for proto3 and ProtoJSON.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Agentable.Application/Agentable.Application.csproj" />
+    <ProjectReference Include="../Agentable.Generator/Agentable.Generator.csproj" />
+    <PackageReference Include="System.CommandLine" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

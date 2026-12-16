@@ -1,0 +1,96 @@
+using System.Text.Json;
+using Agentable.Cli;
+
+namespace Agentable.Tests;
+
+public sealed class CliTests : TestWorkspace
+{
+    private JsonElement Invoke(int expected, params string[] args)
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        int code = CliApp.Run(["-w", Root, "--json", .. args], stdout, stderr);
+        Assert.True(expected == code, $"Exit {code} for {string.Join(' ', args)}\n{stderr}\n{stdout}");
+        Assert.Empty(stderr.ToString());
+        var result = JsonSerializer.Deserialize<JsonElement>(stdout.ToString());
+        Assert.Equal(expected == 0, result.GetProperty("success").GetBoolean());
+        return expected == 0 ? result.GetProperty("data") : result.GetProperty("diagnostics")[0];
+    }
+
+    [Fact]
+    public void GuideCreationPreservesLocalInstructions()
+    {
+        var guide = Invoke(0, "init").GetProperty("guide").GetString()!;
+        Assert.Contains("--dry-run", File.ReadAllText(guide));
+        File.WriteAllText(guide, "existing guide");
+        Invoke(0, "init");
+        Assert.Equal("existing guide", File.ReadAllText(guide));
+    }
+
+    [Fact]
+    public void UnsignedTypesUseXmlSpelling()
+    {
+        Invoke(0, "schema", "create", "Item", "--field", "id:uint", "--field", "value:ulong");
+        var fields = Invoke(0, "schema", "show", "Item").GetProperty("fields");
+        Assert.Equal("uint", fields[0].GetProperty("type").GetString());
+        Assert.Equal("ulong", fields[1].GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public void FullCommandLineWorkflow()
+    {
+        Invoke(0, "schema", "create", "Item", "--dir", "Game/物品",
+            "--field", "id:int", "--field", "name:string", "--field", "sell_price:long");
+        Assert.Equal(1, Invoke(0, "schema", "list").GetArrayLength());
+        Assert.Equal(3, Invoke(0, "schema", "show", "Item").GetProperty("fields").GetArrayLength());
+        Invoke(0, "schema", "validate");
+        Invoke(0, "xlsx", "create", "--all");
+        Assert.Equal(0, Invoke(0, "xlsx", "create", "--all").GetArrayLength());
+        Invoke(0, "row", "add", "Item", "--set", "id=12", "--set", "name=药水 A=2", "--set", "sell_price=100");
+        Assert.Equal("药水 A=2", Invoke(0, "row", "get", "Item", "--key", "12").GetProperty("name").GetString());
+        Invoke(0, "row", "update", "Item", "--key", "12", "--set", "sell_price=999");
+        Assert.Equal(1, Invoke(0, "row", "list", "Item", "--where", "sell_price=999", "--limit", "1").GetArrayLength());
+        Assert.Equal(0, Invoke(0, "row", "list", "Item", "--where", "sell_price=100").GetArrayLength());
+        Invoke(0, "validate");
+        string proto = Path.Combine(Root, "SDK with space");
+        string data = Path.Combine(Root, "数据");
+        Invoke(0, "generate", "--proto-out", proto, "--json-out", data);
+        Assert.EndsWith("Item.proto", Assert.Single(Directory.GetFiles(proto)));
+        Assert.Contains("\"sellPrice\": \"999\"", File.ReadAllText(Assert.Single(Directory.GetFiles(data))));
+        Invoke(0, "row", "delete", "Item", "--key", "12");
+        Assert.Equal("ROW_NOT_FOUND", Invoke(3, "row", "get", "Item", "--key", "12").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void MigrationsAreExplicitAndReadOnlyOnFailure()
+    {
+        Seed();
+        Replace("name=\"price\"", "name=\"sell_price\"");
+        var original = File.ReadAllBytes(Xlsx);
+        Assert.True(Invoke(0, "xlsx", "diff", "Item")[0].GetProperty("diff").GetProperty("needsSync").GetBoolean());
+        Invoke(3, "xlsx", "sync", "Item");
+        Invoke(3, "xlsx", "sync", "Item", "--drop", "price");
+        Invoke(2, "xlsx", "sync", "Item", "--all");
+        Invoke(3, "xlsx", "sync", "Item", "--rename", "price=sell_price", "--rename", "price=other");
+        Invoke(0, "xlsx", "sync", "Item", "--rename", "price=sell_price", "--dry-run");
+        Assert.Equal(original, File.ReadAllBytes(Xlsx));
+        Invoke(0, "xlsx", "sync", "Item", "--rename", "price=sell_price");
+        Assert.Equal(100, Invoke(0, "row", "get", "Item", "--key", "1").GetProperty("sell_price").GetInt32());
+    }
+
+    [Fact]
+    public void RefuseMissingOutputsAndInvalidSourceBeforePublishing()
+    {
+        Seed();
+        string output = Path.Combine(Root, "generated");
+        Invoke(2, "generate", "--proto-out", output);
+        Invoke(2, "generate", "--json-out", output);
+        Invoke(2, "row", "delete", "Item");
+        Invoke(3, "row", "update", "Item", "--key", "1", "--set", "price=1+2");
+        Invoke(3, "row", "update", "Item", "--key", "1", "--set", "name=A", "--set", "name=B");
+        Invoke(0, "schema", "create", "Missing");
+        Assert.Equal("XLSX_MISSING", Invoke(3, "generate", "--proto-out", output, "--json-out", output)
+            .GetProperty("code").GetString());
+        Assert.False(Directory.Exists(output));
+    }
+}

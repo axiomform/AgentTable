@@ -29,8 +29,12 @@ public sealed class GeneratorTests : TestWorkspace
         ws.CreateWorkbook("Example");
         ws.Add("Example", new Dictionary<string, string>
         {
-            ["id"] = "-42", ["count"] = "4294967295", ["sell_price"] = "-9223372036854775808",
-            ["uid"] = "18446744073709551615", ["rate"] = "1.25", ["weight"] = "1.2345678901234567"
+            ["id"] = "-42",
+            ["count"] = "4294967295",
+            ["sell_price"] = "-9223372036854775808",
+            ["uid"] = "18446744073709551615",
+            ["rate"] = "1.25",
+            ["weight"] = "1.2345678901234567"
         });
         var proto = Path.Combine(Root, "sdk", "proto");
         var json = Path.Combine(Root, "data");
