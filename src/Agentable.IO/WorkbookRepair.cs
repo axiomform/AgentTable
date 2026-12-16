@@ -18,6 +18,7 @@ public sealed partial class Workbook
         }
 
         List<CellChange> changes = [];
+        Dictionary<(string Sheet, int Row), CellChange> cleared = [];
         foreach (var fix in repairs)
         {
             if (!targets.Remove(fix.Location, out var error))
@@ -35,10 +36,15 @@ public sealed partial class Workbook
                 _ => schema.ByName[name].Field
             };
             SetValue(cell, field, fix.Value);
-            if (cell.Worksheet.Row(cell.Address.RowNumber).IsEmpty(XLCellsUsedOptions.Contents))
-                throw new TableError("EMPTY_ROW", "A repair cannot remove a row", path, fix.Location, name);
-            changes.Add(new(fix.Location, name, fix.Expect, CellText(cell, field.Scalar) ?? ""));
+            var change = new CellChange(fix.Location, name, fix.Expect, CellText(cell, field.Scalar) ?? "");
+            changes.Add(change);
+            if (change.After.Length == 0) cleared.TryAdd((address[0], cell.Address.RowNumber), change);
         }
+
+        // A later repair may supply a missing key or another required value in a temporarily empty row.
+        foreach (var ((sheetName, row), change) in cleared)
+            if (book.Worksheet(sheetName).Row(row).IsEmpty(XLCellsUsedOptions.Contents))
+                throw new TableError("EMPTY_ROW", "A repair cannot remove a row", path, change.Location, change.Field);
 
         var bytes = SerializeVerified(ReadRows().ToArray());
         return new(Revision, Publish(bytes, backupDirectory, dryRun), changes);

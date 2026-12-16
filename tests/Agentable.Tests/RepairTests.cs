@@ -78,6 +78,35 @@ public sealed class RepairTests : CliWorkspace
     }
 
     [Fact]
+    public void ClearingTheOnlyPopulatedCellCanPrecedeFillingRequiredCellsInTheSameRow()
+    {
+        var ws = Seed();
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            book.Worksheet("Data").Cell("C4").Value = -1;
+            book.Save();
+        }
+        var before = Snapshot();
+        const string repairs = """
+            {"repairs":[
+              {"location":"Data!C4","expect":"-1","value":""},
+              {"location":"Data!A4","expect":"","value":"2"},
+              {"location":"Data!B4","expect":"","value":"Second"}
+            ]}
+            """;
+        var preview = Pipe(repairs, 0, "row", "repair", "Item", "--stdin", "--dry-run").GetProperty("data");
+        Unchanged(before);
+        var result = Pipe(repairs, 0, "row", "repair", "Item", "--stdin", "--if-match",
+            preview.GetProperty("revision").GetString()!).GetProperty("data");
+        Assert.Equal(before[Xlsx], File.ReadAllBytes(result.GetProperty("backup").GetString()!));
+        var row = ws.Get("Item", "2", trackDefaults: true);
+        Assert.Equal(4, row.SourceRow);
+        Assert.Equal("Second", row.Values["name"]);
+        Assert.Equal(0, row.Values["price"]);
+        Assert.Contains("price", row.Defaulted!);
+    }
+
+    [Fact]
     public void DetailCellsAndBrokenOwnerLinksUseTheirPhysicalAddresses()
     {
         var ws = new Workspace(Root);
