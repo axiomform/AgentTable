@@ -17,8 +17,8 @@ public sealed partial class Workspace
         public Dictionary<string, byte[]> Books { get; } = [];
         private readonly string yaml;
         private readonly byte[]? settings;
-        private readonly string snapshot;
-        public IEnumerable<string> Paths => Xml.Keys.Concat(Books.Keys).Concat(settings == null ? [] : [yaml]);
+        private readonly Dictionary<string, byte[]> hashes = [];
+        public IEnumerable<string> Paths => hashes.Keys;
 
         public SchemaInputs(string directory)
         {
@@ -26,62 +26,75 @@ public sealed partial class Workspace
             if (!Directory.Exists(Root)) throw new TableError("WORKSPACE", "Workspace directory does not exist", Root);
             SchemaTransaction.RequireReady(Root);
             yaml = Path.Combine(Root, "agentable.yaml");
-            snapshot = Fingerprint(path =>
+            foreach (var path in Sources())
             {
                 var bytes = File.ReadAllBytes(path);
-                (IsBook(path) ? Books : Xml).Add(path, bytes);
-                return SHA256.HashData(bytes);
-            }, out var yamlBytes);
-            settings = yamlBytes;
+                if (path == yaml) settings = bytes;
+                else (IsBook(path) ? Books : Xml).Add(path, bytes);
+                hashes.Add(path, SHA256.HashData(bytes));
+            }
         }
 
         private static bool IsBook(string path) => path.EndsWith(".xlsx", StringComparison.Ordinal);
 
-        private string Fingerprint(Func<string, byte[]> hashFile, out byte[]? yamlBytes)
+        private IEnumerable<string> Sources()
         {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(Root)));
-            yamlBytes = null;
             if (Path.Exists(yaml))
             {
                 if ((File.GetAttributes(yaml) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
                     throw new TableError("YAML", "Expected a regular workspace configuration file", yaml);
-                yamlBytes = File.ReadAllBytes(yaml);
-                Add(yaml, SHA256.HashData(yamlBytes));
+                yield return yaml;
             }
             foreach (var xml in Discover(Root).Order(StringComparer.Ordinal))
             {
-                Add(xml, hashFile(xml));
+                yield return xml;
                 if (!IsTable(xml)) continue;
                 var book = xml[..^".table.xml".Length] + ".xlsx";
                 if (!Path.Exists(book)) continue;
                 SchemaTransaction.CheckDestination(Root, book);
-                Add(book, hashFile(book));
-            }
-            return Convert.ToHexStringLower(hash.GetHashAndReset());
-
-            void Add(string path, byte[] digest)
-            {
-                hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetRelativePath(Root, path))));
-                hash.AppendData(digest);
+                yield return book;
             }
         }
 
         public Workspace Open(IReadOnlyDictionary<string, byte[]> xml) =>
             new(Root, null, declarations: xml, settings: WorkspaceYaml.FromBytes(Root, settings));
 
-        public void Verify()
+        public void Verify() => VerifyVersions(hashes);
+
+        public void VerifyPublished(IEnumerable<SourceChange> writes)
         {
-            var current = Fingerprint(path =>
-            {
-                using var stream = File.OpenRead(path);
-                return SHA256.HashData(stream);
-            }, out _);
-            if (snapshot != current) throw Stale();
+            var expected = new Dictionary<string, byte[]>(hashes);
+            foreach (var change in writes)
+                if (change.After == null) expected.Remove(change.Path);
+                else expected[change.Path] = SHA256.HashData(change.After);
+            VerifyVersions(expected);
         }
 
-        public string Revision(string operation) => Convert.ToHexStringLower(SHA256.HashData(
-            Encoding.UTF8.GetBytes("agentable.schema.v5\n" + snapshot + "\n" + operation)));
+        private void VerifyVersions(Dictionary<string, byte[]> expected)
+        {
+            var count = 0;
+            foreach (var path in Sources())
+            {
+                if (!expected.TryGetValue(path, out var hash)) throw Stale();
+                using var stream = File.OpenRead(path);
+                if (!SHA256.HashData(stream).AsSpan().SequenceEqual(hash)) throw Stale();
+                count++;
+            }
+            if (count != expected.Count) throw Stale();
+        }
+
+        public string Revision(string operation)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes("agentable.schema.v5\n" + Root)));
+            foreach (var (path, digest) in hashes.OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetRelativePath(Root, path))));
+                hash.AppendData(digest);
+            }
+            hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(operation)));
+            return Convert.ToHexStringLower(hash.GetHashAndReset());
+        }
 
         public string Revision(IReadOnlyList<SchemaEdit> edits)
         {

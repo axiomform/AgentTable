@@ -84,7 +84,7 @@ public sealed partial class Workspace
         var files = DescribeFiles(inputs.Paths, writes);
         SchemaBackup? backup = null;
         if (dryRun) inputs.Verify();
-        else backup = SchemaTransaction.Publish(inputs.Root, writes, inputs.Verify);
+        else backup = SchemaTransaction.Publish(inputs.Root, writes, inputs.Verify, () => inputs.VerifyPublished(writes));
         return new(revision, patch.Changes, files, tables.ToArray(), exports, backup);
     }
 
@@ -152,7 +152,7 @@ public sealed partial class Workspace
         }
         SchemaBackup? backup = null;
         if (dryRun) Verify();
-        else backup = SchemaTransaction.Publish(inputs.Root, restore.Changes, Verify);
+        else backup = SchemaTransaction.Publish(inputs.Root, restore.Changes, Verify, () => inputs.VerifyPublished(restore.Changes));
         return new(revision, restore.Id, files, backup);
     }
 }

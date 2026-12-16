@@ -11,7 +11,10 @@ public sealed record SourceChange(string Path, byte[]? Before, byte[]? After)
 }
 
 public sealed record SchemaBackup(string Id, string Directory);
-public sealed record RestorePlan(string Id, string Revision, SourceChange[] Changes);
+public sealed record RestorePlan(string Id, string Revision, SourceChange[] Changes)
+{
+    internal Dictionary<string, string> Staged { get; init; } = [];
+}
 
 // The journal is the durable boundary between preparing a batch and replacing
 // its first file. Recovery compares both versions before undoing any replacement.
@@ -143,7 +146,8 @@ public static class SchemaTransaction
         finally { File.Delete(temp); }
     }
 
-    public static SchemaBackup Publish(string directory, IReadOnlyList<SourceChange> changes, Action verifyInputs)
+    public static SchemaBackup Publish(string directory, IReadOnlyList<SourceChange> changes, Action verifyInputs,
+        Action? verifyPublished = null)
     {
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         var id = Guid.NewGuid().ToString("N");
@@ -197,6 +201,7 @@ public static class SchemaTransaction
                     Swap(root, change, Temp(change));
                     published++;
                 }
+                verifyPublished?.Invoke();
                 File.Delete(journal);
                 keepBackup = true;
                 return new(id, backup);
@@ -267,6 +272,7 @@ public static class SchemaTransaction
         hash.AppendData(bytes);
         HashSet<string> paths = new(StringComparer.OrdinalIgnoreCase);
         List<SourceChange> changes = [];
+        Dictionary<string, string> staged = [];
         foreach (var entry in manifest.Files)
         {
             if (entry == null || !paths.Add(entry.Path) || !ValidHash(entry.Before) || !ValidHash(entry.After))
@@ -283,8 +289,18 @@ public static class SchemaTransaction
             var restore = actual != entry.Before;
             hash.AppendData([restore ? (byte)1 : (byte)0]);
             if (restore) changes.Add(new(path, current, before));
+            if (backupId == null && entry.After != null)
+            {
+                var temp = path + "." + manifest.Id + ".tmp";
+                CheckPath(root, temp);
+                var exists = File.Exists(temp);
+                hash.AppendData([exists ? (byte)1 : (byte)0]);
+                if (!exists) continue;
+                if (Hash(File.ReadAllBytes(temp)) != entry.After) throw Conflict(temp);
+                staged.Add(temp, entry.After);
+            }
         }
-        return new(manifest.Id, Convert.ToHexStringLower(hash.GetHashAndReset()), changes.ToArray());
+        return new(manifest.Id, Convert.ToHexStringLower(hash.GetHashAndReset()), changes.ToArray()) { Staged = staged };
 
         static bool ValidHash(string? hash) => hash == null || hash.Length == 64 && hash.All(char.IsAsciiHexDigit);
     }
@@ -297,6 +313,12 @@ public static class SchemaTransaction
         if (plan.Revision != revision) throw Conflict(Pending(root));
         foreach (var change in plan.Changes) CheckSource(root, change);
         foreach (var change in plan.Changes.Reverse()) Undo(root, change);
+        foreach (var (path, expected) in plan.Staged)
+        {
+            CheckPath(root, path);
+            if (Hash(File.ReadAllBytes(path)) != expected) throw Conflict(path);
+            File.Delete(path);
+        }
         if (ReadRestore(root, null).Changes.Length != 0) throw Conflict(Pending(root));
         File.Delete(Pending(root));
     }

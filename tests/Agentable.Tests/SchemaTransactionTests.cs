@@ -100,6 +100,59 @@ public sealed class SchemaTransactionTests : CliWorkspace
     }
 
     [Fact]
+    public void AFinalDependencyConflictRollsBackAllPublishedChanges()
+    {
+        var changes = Prepare();
+        var original = Snapshot();
+        Error("CONFLICT", () => SchemaTransaction.Publish(Root, changes, () => { }, () =>
+        {
+            Assert.All(changes, c => Assert.Equal(c.After, File.ReadAllBytes(c.Path)));
+            throw new Agentable.Core.TableError("CONFLICT", "A read-only dependency changed");
+        }));
+        Unchanged(original);
+    }
+
+    [Fact]
+    public void InterruptedRollbackNeverOverwritesAnExternalEdit()
+    {
+        var changes = Prepare();
+        Error("RECOVERY_REQUIRED", () => SchemaTransaction.Publish(Root, changes, () => { }, () =>
+        {
+            File.AppendAllText(Xml, "<!-- outside edit -->");
+            throw new Agentable.Core.TableError("CONFLICT", "XML changed during publication");
+        }));
+        Assert.EndsWith("<!-- outside edit -->", File.ReadAllText(Xml));
+        Assert.True(File.Exists(Pending));
+        var before = Snapshot();
+        Error("CONFLICT", () => SchemaTransaction.ReadRestore(Root, null));
+        Unchanged(before);
+    }
+
+    [Fact]
+    public void CrashRecoveryRemovesOnlyIdentifiedStagingFiles()
+    {
+        var changes = Prepare();
+        var backup = SchemaTransaction.Publish(Root, changes, () => { });
+        File.Copy(Path.Combine(backup.Directory, "manifest.json"), Pending);
+        var stage = Xlsx + "." + backup.Id + ".tmp";
+        var unrelated = Xlsx + ".other.tmp";
+        File.WriteAllBytes(Xlsx, changes[1].Before!);
+        File.WriteAllText(unrelated, "keep");
+        File.WriteAllBytes(stage, changes[1].After!);
+        var plan = SchemaTransaction.ReadRestore(Root, null);
+        File.AppendAllText(stage, "external");
+        var before = Snapshot();
+        Error("CONFLICT", () => SchemaTransaction.Recover(Root, plan.Revision));
+        Unchanged(before);
+        File.WriteAllBytes(stage, changes[1].After!);
+        SchemaTransaction.Recover(Root, plan.Revision);
+        Assert.False(File.Exists(stage));
+        Assert.Equal("keep", File.ReadAllText(unrelated));
+        Assert.False(File.Exists(Pending));
+        Assert.All(changes, c => Assert.Equal(c.Before, File.ReadAllBytes(c.Path)));
+    }
+
+    [Fact]
     public void RefuseDamagedBackupsAndPathsOutsideSchemaSources()
     {
         var changes = Prepare();
