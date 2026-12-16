@@ -14,6 +14,38 @@ public sealed partial class SchemaXml
 
     private static string[] Paths(string value) => value.Split(',', StringSplitOptions.TrimEntries);
 
+    private static FieldReference Reference(XElement node, string path)
+    {
+        var tokens = Required(node, "ref").Split('.');
+        if (tokens.Length != 2 || tokens.Any(string.IsNullOrWhiteSpace))
+            throw Bad(node, "Expected a reference of the form Table.field");
+        return new(tokens[0], tokens[1], path, Line(node));
+    }
+
+    public RuleFile LoadRules(string path) => Read(path, root =>
+    {
+        var name = DefinitionName(root, path, "rules");
+        Check(root, "name");
+        List<UniqueAcross> rules = [];
+        foreach (var node in root.Elements())
+        {
+            if (node.Name != "uniqueAcross") throw Bad(node, $"Unknown global rule {node.Name}");
+            Check(node);
+            var fields = new List<FieldReference>();
+            foreach (var member in node.Elements())
+            {
+                if (member.Name != "field") throw Bad(member, "Expected a field reference");
+                Check(member, "ref");
+                Leaf(member);
+                fields.Add(Reference(member, path));
+            }
+            if (fields.Count < 2) throw Bad(node, "uniqueAcross requires at least two fields");
+            rules.Add(new UniqueAcross(fields));
+        }
+        if (rules.Count == 0) throw Bad(root, "Expected at least one global rule");
+        return new RuleFile(name, path, rules);
+    });
+
     private static IReadOnlyList<TableRule> ReadRules(XElement root, IReadOnlyList<Field> fields)
     {
         if (root.Element("rules") is not { } rules) return [];

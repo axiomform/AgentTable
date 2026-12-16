@@ -17,7 +17,8 @@ public sealed class ValueAssembler(WorkbookLayout layout, bool trackDefaults = f
     public IReadOnlyDictionary<object, int> Keys(string key) => unique[key];
     public void IncludeDefaults(ValueAssembler detail) => DefaultedCells += detail.DefaultedCells;
 
-    public DataRow? Read(int row, CellInput[] cells, Func<int, TableError, bool> report)
+    public DataRow? Read(int row, CellInput[] cells, Func<int, TableError, bool> report,
+        Action<int, object>? observe = null)
     {
         RowCount++;
         var valid = true;
@@ -92,6 +93,7 @@ public sealed class ValueAssembler(WorkbookLayout layout, bool trackDefaults = f
                     throw new TableError("REQUIRED", "The primary key cannot be blank");
                 if (unique.TryGetValue(column.Name, out var seen) && !seen.TryAdd(value, row))
                     throw new TableError("DUPLICATE", $"Value '{value}' for field {column.Name} duplicates the value in row {seen[value]}");
+                observe?.Invoke(node.Start, value);
                 return value;
             }
             catch (TableError error)

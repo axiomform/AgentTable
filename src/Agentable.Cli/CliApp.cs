@@ -131,7 +131,7 @@ public sealed partial class CliApp
 
     private void RegisterValidation()
     {
-        var table = new Option<string>("--table") { Description = "Check one table and its shared type dependencies" };
+        var table = new Option<string>("--table") { Description = "Check one table, its shared types and referenced key indexes" };
         var all = new Option<bool>("--all-errors") { Description = "Collect independent schema, workbook and cell errors" };
         var max = new Option<int>("--max-errors")
         {
@@ -229,8 +229,13 @@ public sealed partial class CliApp
             };
         });
         Bind(group, new("types", "List shared struct and enum definitions"), (ws, _) => ws.SharedTypes.Select(DescribeType));
+        Bind(group, new("rules", "List workspace-wide rules"), (ws, _) => ws.Rules.Select(file => new
+        {
+            file.Name, xml = file.Path,
+            rules = file.Rules.Select(r => new { type = "uniqueAcross", fields = r.Fields.Select(f => f.ToString()) })
+        }));
         Bind(group, new("validate", "Validate XML schemas only"), (ws, _) =>
-            new { tables = ws.Tables.Count, sharedTypes = ws.SharedTypes.Count });
+            new { tables = ws.Tables.Count, sharedTypes = ws.SharedTypes.Count, ruleFiles = ws.Rules.Count });
     }
 
     private static object DescribeField(Field f) => new
@@ -238,7 +243,7 @@ public sealed partial class CliApp
         f.No, f.Name, type = f.TypeName, f.JsonName, f.Comment, f.Default, f.Min, f.Max,
         presence = f.Type is StructSchema or ArrayFieldType ? null : f.Presence.ToString().ToLowerInvariant(),
         f.MinLength, f.MaxLength, f.Pattern, f.Unique, f.MinItems, f.MaxItems, f.UniqueItems,
-        uniqueBy = f.UniqueBy?.Names, f.Targets,
+        uniqueBy = f.UniqueBy?.Names, @ref = f.Ref?.ToString(), f.Targets,
         layout = f.Type is ArrayFieldType ? (f.Layout ?? ArrayLayout.Columns).ToString().ToLowerInvariant() : null
     };
 

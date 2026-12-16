@@ -75,7 +75,7 @@ public sealed record Field(int No, string Name, FieldType Type, string? Comment 
     int? MinLength = null, int? MaxLength = null, bool Unique = false,
     int? MinItems = null, int? MaxItems = null, ArrayLayout? Layout = null,
     IReadOnlyList<string>? Targets = null, FieldPresence Presence = FieldPresence.Required,
-    string? Pattern = null, bool UniqueItems = false, MemberPaths? UniqueBy = null)
+    string? Pattern = null, bool UniqueItems = false, MemberPaths? UniqueBy = null, FieldReference? Ref = null)
 {
     internal Regex? Matcher { get; } = Pattern == null ? null : Scalars.CompilePattern(Pattern, Name);
     public string TypeName => Type.Name;
@@ -104,6 +104,7 @@ public sealed class TableSchema
     public IReadOnlyList<Reserved> Reserved { get; }
     public IReadOnlyList<NamedType> LocalTypes { get; }
     public IReadOnlyList<TableRule> Rules { get; }
+    public IReadOnlySet<string> ReferencedTables { get; }
     public string? Comment { get; }
     public IReadOnlyList<string>? Targets { get; }
     public Field Key => GetField(Index);
@@ -130,6 +131,7 @@ public sealed class TableSchema
         Details = Fields.Where(f => f.Layout == ArrayLayout.Sheet).ToDictionary(f => f.Name, f => new DetailSchema(f));
         Columns = Layout.Columns.Concat(Details.Values.SelectMany(d => d.Columns)).ToArray();
         ByName = Columns.ToDictionary(c => c.Name);
+        ReferencedTables = Columns.Where(c => c.Field.Ref != null).Select(c => c.Field.Ref!.Table).ToHashSet();
     }
 
     public static void ValidateFields(IReadOnlyList<Field> fields, IReadOnlyList<Reserved> reserved, bool table)

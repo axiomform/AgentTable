@@ -14,7 +14,7 @@ public sealed partial class Workbook
         Dictionary<string, TableError> targets = [];
         foreach (var error in errors.Items)
         {
-            if (error.Location != null && error.Field != null) targets.TryAdd(error.Location, error);
+            if (error.File == path && error.Location != null && error.Field != null) targets.TryAdd(error.Location, error);
         }
 
         List<CellChange> changes = [];

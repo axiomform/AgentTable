@@ -52,6 +52,7 @@ public sealed partial class Workbook
 
         // Clear explicit deletes first so validation still reports the original coordinates.
         var deletes = plan.Where(p => p.Edit is RowEdit.Delete).ToArray();
+        if (writeChecks != null) writeChecks.DeletedKeys = deletes.Select(d => d.Key).ToHashSet();
         var removedRows = deletes.Select(p => p.Original!.SourceRow).Order().ToArray();
         var removedDetails = new Dictionary<string, int[]>();
         foreach (int row in removedRows)

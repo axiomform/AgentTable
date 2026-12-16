@@ -12,12 +12,14 @@ public sealed partial class Workbook : IDisposable
     private readonly byte[] original;
     private readonly TableSchema schema;
     private readonly SchemaSnapshot snapshot;
+    private readonly Relations? writeChecks;
     private string? revision;
     public string Revision => revision ??= snapshot.Revision(original);
     public SheetLayout Layout { get; private set; }
 
-    public Workbook(string path, TableSchema schema, SchemaSnapshot? snapshot = null, string? ifMatch = null)
-        : this(path, schema, File.ReadAllBytes(path), snapshot, ifMatch) { }
+    public Workbook(string path, TableSchema schema, SchemaSnapshot? snapshot = null, string? ifMatch = null,
+        Relations? writeChecks = null)
+        : this(path, schema, File.ReadAllBytes(path), snapshot, ifMatch) => this.writeChecks = writeChecks;
 
     private Workbook(string path, TableSchema schema, byte[] bytes, SchemaSnapshot? snapshot = null, string? ifMatch = null)
     {
@@ -25,6 +27,7 @@ public sealed partial class Workbook : IDisposable
         this.path = path;
         original = bytes;
         this.snapshot = snapshot ?? SchemaSnapshot.Empty;
+        this.snapshot.CheckInput(path, bytes);
         if (ifMatch != null && ifMatch != Revision)
             throw new TableError("CONFLICT", "Workbook or schema revision changed. Preview again", path);
         // ClosedXML reads the original package again when saving to another stream.
@@ -66,15 +69,15 @@ public sealed partial class Workbook : IDisposable
         public string Sheet => DetailSchema.Sheet(Name);
     }
 
-    public TableData Read() => new(schema, ReadRows().ToArray());
+    public TableData Read(Relations? relations = null) => new(schema, ReadRows(relations: relations).ToArray());
 
     public IEnumerable<DataRow> Rows(bool trackDefaults) =>
         ReadRows(assembler: new ValueAssembler(schema.Layout, trackDefaults));
 
-    public int Validate(ValidationErrors errors) => ReadRows(errors: errors).Count();
+    public int Validate(ValidationErrors errors, Relations? relations = null) =>
+        ReadRows(errors: errors, relations: relations).Count();
 
-    private IEnumerable<DataRow> ReadRows(IReadOnlyDictionary<string, SourceColumn>? origins = null,
-        ValidationErrors? errors = null, ValueAssembler? assembler = null, bool checkRules = true)
+    private void CheckLayout()
     {
         var diff = Layout.Compare(schema);
         if (diff.NeedsSync)
@@ -82,13 +85,46 @@ public sealed partial class Workbook : IDisposable
                 $"Missing columns [{string.Join(",", diff.Missing.Select(f => f.Name))}], " +
                 $"extra columns [{string.Join(",", diff.Extra.Select(f => f.Name))}], " +
                 $"changed signatures [{string.Join(",", diff.Changed.Select(f => f.Before.Name))}]", path);
+    }
 
+    // Read just the primary key and roots used by the current relationships. Keep entire array
+    // roots because an element's presence depends on all its physical cells, before defaults.
+    public void ReadRelated(Relations relations, ValidationErrors? errors = null)
+    {
+        CheckLayout();
+        var index = relations.Begin(schema.Name, path);
+        if (index == null) return;
+        var roots = schema.Columns.Where(c => index.Tracks(c.Field)).Select(c => Assignments.Root(c.Name)).ToHashSet();
+        roots.Add(schema.Index);
+        var layout = LayoutCompiler.Compile(schema.Fields.Where(f => f.Layout != ArrayLayout.Sheet && roots.Contains(f.Name))
+            .ToArray(), schema.Index);
+        var assembler = new ValueAssembler(layout);
+        _ = ReadData(layout, assembler, null, errors, index).Count();
+        foreach (var detail in schema.Details.Values)
+        {
+            if (errors?.Full == true) return;
+            if (roots.Contains(detail.Field.Name))
+                ReadDetailRows(detail, assembler, ColumnMap(), null, errors, null, index);
+        }
+    }
+
+    private IEnumerable<DataRow> ReadRows(IReadOnlyDictionary<string, SourceColumn>? origins = null,
+        ValidationErrors? errors = null, ValueAssembler? assembler = null, bool checkRules = true,
+        Relations? relations = null)
+    {
+        CheckLayout();
+        var checkCandidate = checkRules && writeChecks != null;
+        if (checkCandidate) relations = writeChecks;
+        var index = relations?.Begin(schema.Name, path);
         assembler ??= new ValueAssembler(schema.Layout);
-        var data = ReadData(assembler, origins, errors);
-        var result = schema.Details.Count == 0 ? data : JoinDetails(data, assembler, origins, errors);
-        if (!checkRules || schema.Rules.Count == 0) return result;
+        var data = ReadData(schema.Layout, assembler, origins, errors, index);
+        var result = schema.Details.Count == 0 ? data : JoinDetails(data, assembler, origins, errors, index);
+        if (!checkCandidate && (!checkRules || schema.Rules.Count == 0)) return result;
         var rows = result.ToArray();
-        if (errors?.Full != true) CheckTableRules(rows, assembler.RowCount, origins, errors);
+        if (errors?.Full != true && schema.Rules.Count != 0) CheckTableRules(rows, assembler.RowCount, origins, errors);
+        if (checkCandidate && errors?.Full != true)
+            foreach (var error in writeChecks!.Check())
+                if (Report(error, errors)) break;
         return rows;
     }
 
@@ -110,24 +146,26 @@ public sealed partial class Workbook : IDisposable
         }
     }
 
-    private IEnumerable<DataRow> ReadData(ValueAssembler assembler, IReadOnlyDictionary<string, SourceColumn>? origins,
-        ValidationErrors? errors)
+    private IEnumerable<DataRow> ReadData(WorkbookLayout layout, ValueAssembler assembler,
+        IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors, RelationIndex? index)
     {
         var columns = ColumnMap();
-        var spec = schema.Layout.Columns;
+        var spec = layout.Columns;
         var inputs = new CellInput[spec.Count];
         var physical = spec.Select(c => columns[c.Name]).ToArray();
         foreach (var row in DataRows(sheet))
         {
-            var result = ReadValues(sheet, row, assembler, spec, inputs, physical, origins, errors);
+            var result = ReadValues(sheet, row, assembler, spec, inputs, physical, origins, errors, index);
             if (errors?.Full == true) yield break;
             if (result != null) yield return result;
         }
+        var keys = assembler.Keys(schema.Index);
+        if (index != null && keys.Count == assembler.RowCount) index.Keys = keys;
     }
 
     private DataRow? ReadValues(IXLWorksheet sourceSheet, int row, ValueAssembler assembler,
         IReadOnlyList<ColumnSchema> spec, CellInput[] inputs, int[] physical,
-        IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors)
+        IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors, RelationIndex? index = null)
     {
         for (int i = 0; i < spec.Count; i++)
         {
@@ -137,7 +175,15 @@ public sealed partial class Workbook : IDisposable
         }
         return assembler.Read(row, inputs, (i, ex) =>
             Report(Locate(ex, sourceSheet.Cell(row, physical[i]), spec[i].Name, origins,
-                inputs[i].Error == null ? inputs[i].Text ?? "" : null), errors));
+                inputs[i].Error == null ? inputs[i].Text ?? "" : null), errors), index == null ? null : Observe);
+
+        void Observe(int i, object value)
+        {
+            var field = spec[i].Field;
+            if (!index!.Tracks(field)) return;
+            var (location, name) = Address(sourceSheet.Cell(row, physical[i]), field.Name, origins);
+            index.Add(field, new(value, location, name, origins == null ? inputs[i].Text ?? "" : null));
+        }
     }
 
     private static bool Report(TableError error, ValidationErrors? errors)
@@ -151,12 +197,19 @@ public sealed partial class Workbook : IDisposable
         string? actual = null)
     {
         if (error is { Code: "DUPLICATE_ITEMS", Field: null }) actual = null;
-        if (origins == null) return new(error.Code, error.Message, path, cell.Worksheet.Name + "!" + cell.Address, field, actual);
+        var (location, name) = Address(cell, field, origins);
+        return new(error.Code, error.Message, path, location, name, origins == null ? actual : null);
+    }
+
+    private static (string Location, string Name) Address(IXLCell cell, string field,
+        IReadOnlyDictionary<string, SourceColumn>? origins)
+    {
+        if (origins == null) return (cell.Worksheet.Name + "!" + cell.Address, field);
         var row = cell.Address.RowNumber;
         if (!origins.TryGetValue(field, out var origin))
-            return new(error.Code, error.Message, path, $"{SourceSheet(cell.Worksheet.Name, origins)}!{row}:{row}", field);
+            return ($"{SourceSheet(cell.Worksheet.Name, origins)}!{row}:{row}", field);
         var column = XLHelper.GetColumnLetterFromNumber(origin.Column);
-        return new(error.Code, error.Message, path, $"{origin.Sheet}!{column}{row}", origin.Name);
+        return ($"{origin.Sheet}!{column}{row}", origin.Name);
     }
 
     private static string SourceSheet(string name, IReadOnlyDictionary<string, SourceColumn>? origins) =>

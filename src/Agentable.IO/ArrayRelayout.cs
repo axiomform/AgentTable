@@ -9,7 +9,8 @@ public sealed partial class Workbook
     {
         var (sourceSchema, plan) = change;
         using var sourceBook = new Workbook(path, sourceSchema, original);
-        var rows = sourceBook.Read().Rows;
+        var rows = sourceBook.Read(writeChecks).Rows;
+        if (writeChecks?.Check().FirstOrDefault() is { } error) throw error;
         var previous = Layout.Headers;
         var from = sourceBook.ColumnMap();
         var to = ColumnMap(plan.Order);

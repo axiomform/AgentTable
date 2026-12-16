@@ -70,7 +70,7 @@ public sealed partial class Workbook
     private sealed record DetailRow(int SourceRow, object? Value, IReadOnlyList<string>? Defaulted);
 
     private IEnumerable<DataRow> JoinDetails(IEnumerable<DataRow> data, ValueAssembler main,
-        IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors)
+        IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors, RelationIndex? index)
     {
         var rows = data.ToArray();
         var columns = ColumnMap();
@@ -79,7 +79,7 @@ public sealed partial class Workbook
         foreach (var (name, detail) in schema.Details)
         {
             if (errors?.Full == true) yield break;
-            var values = ReadDetailRows(detail, main, columns, origins, errors, defaults);
+            var values = ReadDetailRows(detail, main, columns, origins, errors, defaults, index);
             arrays.Add(name, values);
         }
         if (errors?.Full == true) yield break;
@@ -103,7 +103,7 @@ public sealed partial class Workbook
 
     private Dictionary<object, object[]> ReadDetailRows(DetailSchema detail, ValueAssembler main,
         Dictionary<string, int> columns, IReadOnlyDictionary<string, SourceColumn>? origins, ValidationErrors? errors,
-        Dictionary<object, List<string>>? defaults)
+        Dictionary<object, List<string>>? defaults, RelationIndex? index)
     {
         var name = detail.Field.Name;
         var sourceSheet = book.Worksheet(name);
@@ -122,7 +122,7 @@ public sealed partial class Workbook
             if (position >= detail.Field.MaxItems)
                 Error("ARRAY_LENGTH", $"Position {position} exceeds the maximum length of {name}", row, 2);
             if (errors?.Full == true) return [];
-            var result = ReadValues(sourceSheet, row, assembler, detail.Columns, inputs, physical, origins, errors);
+            var result = ReadValues(sourceSheet, row, assembler, detail.Columns, inputs, physical, origins, errors, index);
             if (errors?.Full == true) return [];
             if (owner == null || position == null) continue;
             if (!grouped.TryGetValue(owner, out var items)) grouped[owner] = items = [];

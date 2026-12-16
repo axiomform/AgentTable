@@ -157,6 +157,7 @@ internal static class WorkbookFormat
         if (field.MinLength != null || field.MaxLength != null) lines.Add($"Length [{field.MinLength}, {field.MaxLength}]");
         if (field.Unique) lines.Add("Unique");
         if (field.Pattern != null) lines.Add($"Pattern {field.Pattern}");
+        if (field.Ref != null) lines.Add($"References {field.Ref}");
         if (field.Type is EnumSchema enumeration)
             lines.Add("Values " + string.Join(", ", enumeration.Values.Select(v => v.Name)));
         note.AddText(string.Join("\n", lines));

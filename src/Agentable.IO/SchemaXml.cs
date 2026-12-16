@@ -20,16 +20,31 @@ public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null,
 
     private readonly Dictionary<string, Declaration> shared = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, byte[]> hashes = [];
+    private readonly List<Field> references = [];
+    public IReadOnlyList<Field> References => references;
     // Single-table validation discovers file names first and opens only referenced shared XML.
     private readonly ILookup<string, string>? deferred = deferredFiles?.ToLookup(
         path => Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(path)), StringComparer.OrdinalIgnoreCase);
 
-    public SchemaSnapshot Snapshot(string path, TableSchema table)
+    public SchemaSnapshot Snapshot(string path, TableSchema table,
+        IEnumerable<(string Xml, TableSchema Schema, string Workbook)>? related = null, IEnumerable<string>? rules = null)
     {
-        Dictionary<string, byte[]> files = new() { [path] = hashes[path] };
-        Include(table.Fields);
-        foreach (var local in table.LocalTypes.OfType<StructSchema>()) Include(local.Fields);
+        Dictionary<string, byte[]> files = [];
+        IncludeTable(path, table);
+        foreach (var (xml, schema, workbook) in related ?? [])
+        {
+            IncludeTable(xml, schema);
+            files.Add(workbook, SchemaSnapshot.FileHash(workbook));
+        }
+        foreach (var rule in rules ?? []) files.Add(rule, hashes[rule]);
         return new(files);
+
+        void IncludeTable(string xml, TableSchema schema)
+        {
+            files.Add(xml, hashes[xml]);
+            Include(schema.Fields);
+            foreach (var local in schema.LocalTypes.OfType<StructSchema>()) Include(local.Fields);
+        }
 
         void Include(IReadOnlyList<Field> fields)
         {
@@ -83,7 +98,7 @@ public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null,
             RegisterDeclaration(local, path, node, type);
         }
         var types = local.Values.Select(d => Resolve(d, local, 0)).ToArray();
-        var (fields, reserved) = Members(root, local, 0);
+        var (fields, reserved) = Members(root, local, 0, path);
         if (scope != null)
         {
             foreach (var field in fields.Concat(types.OfType<StructSchema>().SelectMany(t => t.Fields)))
@@ -188,7 +203,7 @@ public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null,
             }
             else
             {
-                var (fields, reserved) = Members(node, local, depth + 1);
+                var (fields, reserved) = Members(node, local, depth + 1, declaration.Path);
                 TableSchema.ValidateFields(fields, reserved, false);
                 declaration.Type = new StructSchema(name, fields, reserved, comment, local == null);
             }
@@ -201,7 +216,8 @@ public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null,
         finally { declaration.Resolving = false; }
     }
 
-    private (List<Field>, List<Reserved>) Members(XElement root, Dictionary<string, Declaration>? local, int depth)
+    private (List<Field>, List<Reserved>) Members(XElement root, Dictionary<string, Declaration>? local, int depth,
+        string path)
     {
         List<Field> fields = [];
         List<Reserved> reserved = [];
@@ -213,7 +229,7 @@ public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null,
             else if (node.Name == "field")
             {
                 Check(node, "no", "name", "type", "comment", "default", "min", "max", "minLength", "maxLength",
-                    "unique", "minItems", "maxItems", "layout", "target", "presence", "pattern", "uniqueItems", "uniqueBy");
+                    "unique", "minItems", "maxItems", "layout", "target", "presence", "pattern", "uniqueItems", "uniqueBy", "ref");
                 var name = Required(node, "name");
                 try
                 {
@@ -245,7 +261,9 @@ public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null,
                             null or "required" => FieldPresence.Required,
                             "optional" => FieldPresence.Optional,
                             _ => throw Bad(node, "The presence attribute must be required or optional")
-                        }, (string?)node.Attribute("pattern"), Flag(node, "uniqueItems"), uniqueBy));
+                        }, (string?)node.Attribute("pattern"), Flag(node, "uniqueItems"), uniqueBy,
+                        node.Attribute("ref") == null ? null : Reference(node, path)));
+                    if (fields[^1].Ref != null) references.Add(fields[^1]);
                 }
                 catch (TableError ex) when (ex.File == null)
                 {
@@ -322,7 +340,7 @@ public sealed partial class SchemaXml(IEnumerable<string>? deferredFiles = null,
             Attr("minItems", f.MinItems), Attr("maxItems", f.MaxItems), Attr("layout", f.Layout?.ToString().ToLowerInvariant()),
             Target(f.Targets), Attr("presence", f.Presence == FieldPresence.Optional ? "optional" : null),
             Attr("pattern", f.Pattern), f.UniqueItems ? Attr("uniqueItems", "true") : null,
-            Attr("uniqueBy", f.UniqueBy == null ? null : string.Join(",", f.UniqueBy.Names)));
+            Attr("uniqueBy", f.UniqueBy == null ? null : string.Join(",", f.UniqueBy.Names)), Attr("ref", f.Ref));
         static XAttribute? Target(IReadOnlyList<string>? names) => names == null ? null : new("target", string.Join(',', names));
         static XAttribute? Attr(string key, object? value) => value == null ? null : new(key, value);
     }

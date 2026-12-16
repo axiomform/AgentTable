@@ -13,9 +13,11 @@ public sealed record RowPage(int Total, int Offset, int Limit, string Revision, 
 public sealed record TableSummary(string Table, int Rows);
 public sealed record ValidationReport(IReadOnlyList<TableSummary> Tables, IReadOnlyList<TableError> Errors);
 
-public sealed class Workspace
+public sealed partial class Workspace
 {
     private readonly Dictionary<string, TableSource> sources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, RuleFile> ruleFiles = new(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyList<RuleFile> Rules => ruleFiles.Values.ToArray();
     private readonly SchemaXml schemas;
     private readonly Dictionary<string, ExportTarget> exports;
     public WorkspaceSettings Settings { get; }
@@ -32,7 +34,7 @@ public sealed class Workspace
         exports = Settings.Targets.ToDictionary(p => p.Key, p => new ExportTarget(new(p.Key), p.Value));
         var files = Discover(root).Order(StringComparer.Ordinal).ToArray();
         var reported = new HashSet<string>(StringComparer.Ordinal);
-        var types = files.Where(f => !IsTable(f));
+        var types = files.Where(f => !IsTable(f) && !IsRules(f));
         schemas = new SchemaXml(selected == null ? null : types, exports.Keys);
         if (selected == null)
         {
@@ -41,10 +43,54 @@ public sealed class Workspace
             foreach (var name in schemas.SharedNames)
                 Attempt(name, () => schemas.ResolveShared(name));
         }
-        foreach (var file in files.Where(IsTable))
+        var tables = files.Where(IsTable).ToArray();
+        foreach (var file in tables)
         {
-            if (selected != null && !Path.GetFileName(file).Equals(selected + ".table.xml", StringComparison.OrdinalIgnoreCase))
-                continue;
+            if (selected == null || Matches(file, selected)) LoadTable(file);
+        }
+
+        // Bind after registration so file order, self references and cycles are harmless.
+        var references = schemas.References.ToArray();
+        if (selected != null)
+        {
+            var targets = references.Select(f => f.Ref!.Table).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in tables)
+                if (!Matches(file, selected) && targets.Contains(Path.GetFileName(file)[..^".table.xml".Length]))
+                    LoadTable(file);
+        }
+        HashSet<FieldReference> invalid = [];
+        foreach (var field in references)
+        {
+            var reference = field.Ref!;
+            // A malformed target definition has its own diagnostic. Do not turn one failed
+            // binding into a second schema failure or a missing-reference error for every row.
+            if ((!sources.ContainsKey(reference.Table) && tables.Any(f => Matches(f, reference.Table))) ||
+                !Attempt(reference.File, () => reference.Validate(Lookup, field)))
+                invalid.Add(reference);
+        }
+        if (selected == null)
+        {
+            foreach (var file in files.Where(IsRules))
+                Attempt(file, () =>
+                {
+                    var definition = schemas.LoadRules(file);
+                    foreach (var rule in definition.Rules) rule.Validate(Lookup);
+                    if (!ruleFiles.TryAdd(definition.Name, definition))
+                        throw new TableError("DUPLICATE_RULES", $"Duplicate rules file '{definition.Name}'", file);
+                });
+        }
+
+        if (invalid.Count > 0)
+            foreach (var source in Tables)
+                if (source.Schema.Columns.Any(c => c.Field.Ref != null && invalid.Contains(c.Field.Ref)))
+                    sources.Remove(source.Schema.Name);
+
+        TableSchema? Lookup(string name) => sources.GetValueOrDefault(name)?.Schema;
+        static bool Matches(string path, string name) =>
+            Path.GetFileName(path).Equals(name + ".table.xml", StringComparison.OrdinalIgnoreCase);
+
+        void LoadTable(string file)
+        {
             Attempt(file, () =>
             {
                 var schema = schemas.Load(file);
@@ -56,14 +102,19 @@ public sealed class Workspace
             });
         }
 
-        void Attempt(string file, Action action)
+        bool Attempt(string file, Action action)
         {
-            if (errors?.Full == true) return;
-            try { action(); }
+            if (errors?.Full == true) return false;
+            try
+            {
+                action();
+                return true;
+            }
             catch (Exception ex) when (errors != null && CanReport(ex))
             {
                 var error = ex as TableError ?? new("IO", ex.Message, file);
                 if (reported.Add(error.File ?? file)) errors.Add(error);
+                return false;
             }
         }
     }
@@ -124,6 +175,7 @@ public sealed class Workspace
     }
 
     private static bool IsTable(string path) => path.EndsWith(".table.xml", StringComparison.Ordinal);
+    private static bool IsRules(string path) => path.EndsWith(".rules.xml", StringComparison.Ordinal);
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)
         { ".agentable", ".git", "Generated" };
@@ -138,7 +190,7 @@ public sealed class Workspace
                 foreach (var file in Discover(subdir.FullName)) yield return file;
             }
             else if (entry is FileInfo && !entry.Name.StartsWith("~$", StringComparison.Ordinal)
-                     && (IsTable(entry.Name) || entry.Name.EndsWith(".struct.xml", StringComparison.Ordinal)
+                     && (IsTable(entry.Name) || IsRules(entry.Name) || entry.Name.EndsWith(".struct.xml", StringComparison.Ordinal)
                          || entry.Name.EndsWith(".enum.xml", StringComparison.Ordinal)))
                 yield return entry.FullName;
         }
@@ -194,13 +246,15 @@ public sealed class Workspace
         return table.Xlsx;
     }
 
-    private Workbook Open(TableSource source, string? ifMatch = null)
+    private Workbook Open(TableSource source, string? ifMatch = null, SchemaSnapshot? snapshot = null,
+        Relations? writeChecks = null)
     {
         if (!File.Exists(source.Xlsx))
             throw new TableError("XLSX_MISSING", $"Run 'xlsx create {source.Schema.Name}' first", source.Xlsx);
         if (File.GetAttributes(source.Xlsx).HasFlag(FileAttributes.ReparsePoint))
             throw new TableError("XLSX_LINK", "Workbook paths cannot be links", source.Xlsx);
-        return new Workbook(source.Xlsx, source.Schema, schemas.Snapshot(source.Xml, source.Schema), ifMatch);
+        return new Workbook(source.Xlsx, source.Schema, snapshot ?? schemas.Snapshot(source.Xml, source.Schema),
+            ifMatch, writeChecks);
     }
 
     public LayoutDiff Diff(string name)
@@ -212,7 +266,7 @@ public sealed class Workspace
 
     public MigrationResult Sync(string name, Migration actions, bool dryRun, string? ifMatch = null)
     {
-        using var workbook = Open(Find(name), ifMatch);
+        using var workbook = OpenVersioned(Find(name), ifMatch, writing: true, checkIncoming: true);
         return workbook.Migrate(actions, Backups, dryRun);
     }
 
@@ -225,8 +279,21 @@ public sealed class Workspace
     public IReadOnlyList<TableData> LoadAll()
     {
         if (sources.Count == 0) throw Empty();
-        return sources.Keys.Select(Read).ToArray();
+        var relations = ValidationScope(null);
+        List<TableData> result = [];
+        foreach (var source in sources.Values)
+        {
+            using var workbook = Open(source);
+            result.Add(workbook.Read(relations));
+        }
+        if (relations.Check().FirstOrDefault() is { } failure) throw failure;
+        return result;
     }
+
+    private Relations ValidationScope(string? selected) => selected == null
+        ? new(sources.Values.Select(s => s.Schema), Rules.SelectMany(f => f.Rules).ToArray())
+        : new(sources.Values.Where(s => s.Schema.Name.Equals(selected, StringComparison.OrdinalIgnoreCase))
+            .Select(s => s.Schema), []);
 
     private TableError Empty() => new("EMPTY", "No *.table.xml files found", root);
 
@@ -243,21 +310,35 @@ public sealed class Workspace
             errors.Add(table == null ? workspace.Empty() :
                 new TableError("TABLE_NOT_FOUND", $"Table {table} was not found", workspace.root));
         List<TableSummary> tables = [];
+        var relations = workspace.ValidationScope(table);
         foreach (var source in workspace.sources.Values)
         {
             if (errors.Full) break;
             try
             {
                 using var workbook = workspace.Open(source);
+                if (table != null && !source.Schema.Name.Equals(table, StringComparison.OrdinalIgnoreCase))
+                {
+                    workbook.ReadRelated(relations, errors);
+                    continue;
+                }
                 var previous = errors.Items.Count;
-                var rows = workbook.Validate(errors);
+                var rows = workbook.Validate(errors, relations);
                 if (errors.Items.Count == previous) tables.Add(new(source.Schema.Name, rows));
             }
             catch (Exception ex) when (CanReport(ex))
             {
+                relations.Discard(source.Schema.Name);
                 errors.Add(ex as TableError ?? new("IO", ex.Message, source.Xlsx));
             }
         }
+        if (!errors.Full)
+            foreach (var failure in relations.Check())
+            {
+                errors.Add(failure);
+                tables.RemoveAll(t => workspace.sources[t.Table].Xlsx == failure.File);
+                if (errors.Full) break;
+            }
         return new(tables, errors.Items);
     }
 
@@ -270,7 +351,7 @@ public sealed class Workspace
         var source = Find(name);
         var schema = source.Schema;
         var value = Scalars.Read(schema.Key, key);
-        using var workbook = Open(source, ifMatch);
+        using var workbook = OpenVersioned(source, ifMatch);
         var result = workbook.Rows(trackDefaults).SingleOrDefault(row => Equals(row.Values[schema.Index], value))
             ?? throw new TableError("ROW_NOT_FOUND", $"Table {schema.Name} has no row with primary key '{key}'");
         return (result, workbook.Revision);
@@ -295,7 +376,7 @@ public sealed class Workspace
     {
         var source = Find(name);
         var predicates = where.Select(p => Assignments.Predicate(source.Schema, p.Key, p.Value)).ToArray();
-        using var workbook = Open(source, ifMatch);
+        using var workbook = OpenVersioned(source, ifMatch);
         List<DataRow> rows = [];
         int total = 0;
         foreach (var row in workbook.Rows(trackDefaults))
@@ -309,13 +390,13 @@ public sealed class Workspace
 
     public RowWrite Apply(string name, IReadOnlyList<RowEdit> edits, bool dryRun = false, string? ifMatch = null)
     {
-        using var workbook = Open(Find(name), ifMatch);
+        using var workbook = OpenVersioned(Find(name), ifMatch, writing: true, checkIncoming: edits.Any(e => e is RowEdit.Delete));
         return workbook.EditRows(edits, Backups, dryRun);
     }
 
     public RepairResult Repair(string name, IReadOnlyList<CellRepair> repairs, bool dryRun = false, string? ifMatch = null)
     {
-        using var workbook = Open(Find(name), ifMatch);
+        using var workbook = OpenVersioned(Find(name), ifMatch, writing: true, checkIncoming: true);
         return workbook.Repair(repairs, Backups, dryRun);
     }
 
