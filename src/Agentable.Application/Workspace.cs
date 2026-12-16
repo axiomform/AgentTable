@@ -206,14 +206,19 @@ public sealed class Workspace
         return new(tables, errors.Items);
     }
 
-    public DataRow Get(string name, string key, bool trackDefaults = false, string? ifMatch = null)
+    public DataRow Get(string name, string key, bool trackDefaults = false) =>
+        GetWithRevision(name, key, trackDefaults).Row;
+
+    public (DataRow Row, string Revision) GetWithRevision(string name, string key, bool trackDefaults = false,
+        string? ifMatch = null)
     {
         var source = Find(name);
         var schema = source.Schema;
         var value = Scalars.Read(schema.Key, key);
         using var workbook = Open(source, ifMatch);
-        return workbook.Rows(trackDefaults).SingleOrDefault(row => Equals(row.Values[schema.Index], value))
+        var result = workbook.Rows(trackDefaults).SingleOrDefault(row => Equals(row.Values[schema.Index], value))
             ?? throw new TableError("ROW_NOT_FOUND", $"Table {schema.Name} has no row with primary key '{key}'");
+        return (result, workbook.Revision);
     }
 
     public RowPage Query(string name, IReadOnlyDictionary<string, string> where, int limit, int offset = 0,

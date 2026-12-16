@@ -28,6 +28,10 @@ public sealed class QueryTests : CliWorkspace
         var count = Invoke(0, ["row", "count", "Item", ..filter, "--if-match", revision]);
         Assert.Equal(101, count.GetProperty("count").GetInt32());
         Assert.Equal(revision, count.GetProperty("revision").GetString());
+        var one = Invoke(0, "row", "get", "Item", "--key", "1", "--with-source", "--select", "price");
+        Assert.Equal(revision, one.GetProperty("revision").GetString());
+        Assert.Equal(100, one.GetProperty("values").GetProperty("price").GetInt32());
+        Assert.False(first.GetProperty("rows")[0].TryGetProperty("revision", out _));
         var last = Invoke(0, ["row", "list", "Item", ..filter, "--offset", "100", "--limit", "1",
             "--select", "id", "--select", "price", "--if-match", revision]);
         Assert.False(last.GetProperty("hasMore").GetBoolean());
@@ -37,7 +41,8 @@ public sealed class QueryTests : CliWorkspace
         Assert.Equal(0, none.GetProperty("rows").GetArrayLength());
         Assert.Equal(103, none.GetProperty("total").GetInt32());
         Unchanged(files);
-        Invoke(0, "row", "update", "Item", "--key", "1", "--set", "price=25", "--if-match", revision);
+        Invoke(0, "row", "update", "Item", "--key", "1", "--set", "price=25", "--if-match",
+            one.GetProperty("revision").GetString()!);
         Assert.Equal("CONFLICT", Invoke(3, "row", "list", "Item", "--if-match", revision).GetProperty("code").GetString());
         Assert.Equal("CONFLICT", Invoke(3, "row", "get", "Item", "--key", "1", "--if-match", revision).GetProperty("code").GetString());
     }

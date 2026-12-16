@@ -24,7 +24,7 @@ $page.data
 
 - XML defines the key, constraints, defaults and type names. Use `schema types` for shared definitions. Cross-table relationships require independent evidence. A successful validation cannot establish that every referenced game ID exists.
 - Use `row count` for totals. Repeated `--where path=value` filters are exact and conjunctive. A list returns `data.rows`, `total`, `offset`, `limit`, `hasMore` and `revision`. While `hasMore`, advance the offset by the number of rows received and pass the first revision to `--if-match`. Restart from fresh data on `CONFLICT`.
-- `--select` returns literal path keys. Quote paths such as `'drops[0].count'`. A missing array element projects to null. `--with-source` wraps each row in `sourceRow`, `values` and `defaulted`. Leave inherited defaults blank unless the user wants an explicit value.
+- `--select` returns literal path keys. Quote paths such as `'drops[0].count'`. A missing array element projects to null. `--with-source` wraps each row in `sourceRow`, `values` and `defaulted`. For a single key, `row get --with-source` also supplies `data.revision` for `--if-match`. Leave inherited defaults blank unless the user wants an explicit value.
 
 ## Edit one workbook
 

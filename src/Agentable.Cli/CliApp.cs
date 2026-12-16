@@ -317,7 +317,7 @@ public sealed class CliApp
         var set = Many("--set", "Set path=value. Use JSON for a whole struct or array", true);
         var where = Many("--where", "Match a scalar or enum path=value exactly. All conditions must match");
         var select = Many("--select", "Return only these comma-separated field paths");
-        var source = new Option<bool>("--with-source") { Description = "Include Data row numbers and paths using XML defaults" };
+        var source = new Option<bool>("--with-source") { Description = "Include source revision, Data row numbers and paths using XML defaults" };
         var offset = new Option<int>("--offset") { Description = "Skip this many matching rows in workbook order" };
         var limit = new Option<int>("--limit") { Description = "Maximum number of rows to return", DefaultValueFactory = _ => 100 };
         var preview = new Option<bool>("--dry-run") { Description = "Verify all changes and preview the result without writing" };
@@ -330,7 +330,8 @@ public sealed class CliApp
         {
             var table = ws.Find(p.GetValue(name)!).Schema;
             var project = Projection(table, p.GetValue(select), p.GetValue(source));
-            return project(ws.Get(table.Name, p.GetValue(key)!, p.GetValue(source), p.GetValue(ifMatch)));
+            var (row, revision) = ws.GetWithRevision(table.Name, p.GetValue(key)!, p.GetValue(source), p.GetValue(ifMatch));
+            return project(row, revision);
         });
         Bind(group, new("list", "Page through matching rows") { name, where, limit, offset, select, source, ifMatch }, (ws, p) =>
         {
@@ -338,7 +339,7 @@ public sealed class CliApp
             var project = Projection(table, p.GetValue(select), p.GetValue(source));
             var page = ws.Query(table.Name, Pairs(p, where), p.GetValue(limit), p.GetValue(offset),
                 p.GetValue(source), p.GetValue(ifMatch));
-            return new { page.Total, page.Offset, page.Limit, page.HasMore, page.Revision, rows = page.Rows.Select(project) };
+            return new { page.Total, page.Offset, page.Limit, page.HasMore, page.Revision, rows = page.Rows.Select(r => project(r, null)) };
         });
         Bind(group, new("count", "Count all matching rows") { name, where, ifMatch },
             (ws, p) => ws.Count(p.GetValue(name)!, Pairs(p, where), p.GetValue(ifMatch)));
@@ -385,7 +386,7 @@ public sealed class CliApp
         }
     }
 
-    private static Func<DataRow, object> Projection(TableSchema table, string[]? select, bool withSource)
+    private static Func<DataRow, string?, object> Projection(TableSchema table, string[]? select, bool withSource)
     {
         Dictionary<string, Func<DataRow, object?>> fields = [];
         foreach (var path in (select ?? []).SelectMany(value => value.Split(',', StringSplitOptions.TrimEntries)))
@@ -393,14 +394,14 @@ public sealed class CliApp
             if (path.Length == 0 || !fields.TryAdd(path, Assignments.Selector(table, path)))
                 throw new TableError("SELECTION", "Specify distinct nonempty paths with --select", field: path);
         }
-        return row =>
+        return (row, revision) =>
         {
             var values = fields.Count == 0 ? (object)row.Values : fields.ToDictionary(p => p.Key, p => p.Value(row));
             if (!withSource) return values;
             var defaulted = (row.Defaulted ?? []).Where(path => fields.Count == 0 || fields.Keys.Any(prefix =>
                 path == prefix || path.StartsWith(prefix + ".", StringComparison.Ordinal) ||
                 path.StartsWith(prefix + "[", StringComparison.Ordinal)));
-            return new { row.SourceRow, values, defaulted };
+            return revision == null ? new { row.SourceRow, values, defaulted } : new { row.SourceRow, values, defaulted, revision };
         };
     }
 }
