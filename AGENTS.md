@@ -12,6 +12,7 @@ Agentable is a .NET 10 tool for configuration tables. Read [docs/v1.md](docs/v1.
 
 ## Design boundaries
 
+- Do not maintain backward compatibility. When syntax changes, do not add or retain code that supports or detects the old syntax.
 - XML is the sole source of schema definitions. Each table pairs `Name.table.xml` with `Name.xlsx` in the same directory. Discover tables recursively within the workspace. Do not add a manual registry.
 - The `Data` worksheet contains only field names and scalar values. Preserve source row and column locations. Never guess column names, discard data, silently convert values, or evaluate cell formulas.
 - Specify each migration operation explicitly. Preview the migration, check for file conflicts before writing, and save a backup. Validation and generation must leave source files unchanged.
