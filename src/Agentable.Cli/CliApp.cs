@@ -41,11 +41,13 @@ public sealed class CliApp
     private readonly Option<bool> json = new("--json") { Description = "Return machine-readable JSON", Recursive = true };
     private readonly TextWriter output;
     private readonly TextWriter error;
+    private readonly TextReader input;
 
-    private CliApp(TextWriter output, TextWriter error)
+    private CliApp(TextWriter output, TextWriter error, TextReader input)
     {
         this.output = output;
         this.error = error;
+        this.input = input;
         root.Options.OfType<HelpOption>().Single().Description = "Show help and usage information";
         root.Options.OfType<VersionOption>().Single().Description = "Show version information";
         root.Add(workspace);
@@ -60,9 +62,9 @@ public sealed class CliApp
             ConfigGenerator.Generate(ws.LoadAll(), p.GetValue(proto)!, p.GetValue(data)!));
     }
 
-    public static int Run(string[] args, TextWriter output, TextWriter error)
+    public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
     {
-        var app = new CliApp(output, error);
+        var app = new CliApp(output, error, input ?? Console.In);
         var machine = false;
         var uiCulture = CultureInfo.CurrentUICulture;
         try
@@ -314,15 +316,36 @@ public sealed class CliApp
         var set = Many("--set", "Set path=value. Use JSON for a whole struct or array", true);
         var where = Many("--where", "Match a scalar or enum path=value exactly. All conditions must match");
         var limit = new Option<int>("--limit") { Description = "Maximum number of rows to return", DefaultValueFactory = _ => 100 };
-        Bind(group, new("add", "Add a row") { name, set },
-            (ws, p) => ws.Add(p.GetValue(name)!, Pairs(p, set)));
+        var preview = new Option<bool>("--dry-run") { Description = "Verify all changes and preview the result without writing" };
+        var ifMatch = IfMatch();
+        var file = new Option<string>("--file") { Description = "Read a JSON operations array in an object from a UTF-8 file" };
+        var stdin = new Option<bool>("--stdin") { Description = "Read the JSON batch from standard input" };
+        Bind(group, new("add", "Add a row") { name, set, preview, ifMatch },
+            (ws, p) => Single(ws.Add(p.GetValue(name)!, Pairs(p, set), p.GetValue(preview), p.GetValue(ifMatch))));
         Bind(group, new("get", "Get a row by primary key") { name, key },
             (ws, p) => ws.Get(p.GetValue(name)!, p.GetValue(key)!).Values);
         Bind(group, new("list", "List matching rows") { name, where, limit },
             (ws, p) => ws.Query(p.GetValue(name)!, Pairs(p, where), p.GetValue(limit)).Select(r => r.Values));
-        Bind(group, new("update", "Update the specified fields") { name, key, set },
-            (ws, p) => ws.Update(p.GetValue(name)!, p.GetValue(key)!, Pairs(p, set)));
-        Bind(group, new("delete", "Delete a row by primary key") { name, key },
-            (ws, p) => ws.Delete(p.GetValue(name)!, p.GetValue(key)!));
+        Bind(group, new("update", "Update the specified fields") { name, key, set, preview, ifMatch },
+            (ws, p) => Single(ws.Update(p.GetValue(name)!, p.GetValue(key)!, Pairs(p, set),
+                p.GetValue(preview), p.GetValue(ifMatch))));
+        Bind(group, new("delete", "Delete a row by primary key") { name, key, preview, ifMatch },
+            (ws, p) => Single(ws.Delete(p.GetValue(name)!, p.GetValue(key)!, p.GetValue(preview), p.GetValue(ifMatch))));
+        Bind(group, new("apply", "Apply one batch of add, update and delete operations to a single table")
+            { name, file, stdin, preview, ifMatch }, (ws, p) =>
+        {
+            var table = ws.Find(p.GetValue(name)!).Schema;
+            var edits = BatchJson.Read(table, p.GetValue(file), p.GetValue(stdin), input);
+            return ws.Apply(table.Name, edits, p.GetValue(preview), p.GetValue(ifMatch));
+        });
+
+        static object Single(RowWrite result)
+        {
+            var change = result.Changes.Single();
+            return new
+            {
+                change.Key, change.SourceRow, change.TargetRow, change.Before, change.After, result.Revision, result.Backup
+            };
+        }
     }
 }

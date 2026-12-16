@@ -4,6 +4,13 @@ namespace Agentable.Core;
 
 public static class Assignments
 {
+    public static Field Resolve(TableSchema table, string path)
+    {
+        if (!table.Details.TryGetValue(Root(path), out var detail)) return table.Layout.Find(path).Field;
+        if (path == detail.Field.Name) return detail.Field;
+        return detail.Layout.Find(DetailPath(detail, path).Normalized).Field;
+    }
+
     public static string JsonScalar(Field field, JsonElement literal, string path)
     {
         var token = literal.ValueKind;

@@ -205,50 +205,7 @@ public sealed partial class Workbook : IDisposable
         }
     }
 
-    public void WriteRow(int? row, IReadOnlyDictionary<string, string> values)
-    {
-        var columns = ColumnMap();
-        int number = row ?? (sheet.LastRowUsed(XLCellsUsedOptions.Contents)!.RowNumber() + 1);
-        if (number > XLHelper.MaxRowNumber) throw new TableError("SCHEMA_SIZE", "No free rows at the end of Data", path);
-        if (row == null && !values.ContainsKey(schema.Index))
-            throw new TableError("REQUIRED", $"Missing primary key {schema.Index}", path);
-        if (row != null && values.ContainsKey(schema.Index))
-            throw new TableError("IMMUTABLE_KEY", "The update command cannot change the primary key", path);
-        var data = values.Where(p => !schema.Details.ContainsKey(Assignments.Root(p.Key))).ToDictionary();
-        foreach (var (name, text) in Assignments.Expand(schema.Layout, data))
-        {
-            var field = schema.Layout.ByName[name].Field;
-            SetLiteral(sheet.Cell(number, columns[name]), AsCell(field, text));
-        }
-        if (row == null && sheet.Row(number).IsEmpty(XLCellsUsedOptions.Contents))
-            throw new TableError("REQUIRED", "Cannot add an empty row", path);
-        foreach (var group in values.ExceptBy(data.Keys, p => p.Key).GroupBy(p => Assignments.Root(p.Key)))
-        {
-            var detail = schema.Details[group.Key];
-            var edits = Assignments.ExpandDetail(detail, group.ToDictionary());
-            var key = Scalars.Read(schema.Key, CellText(sheet.Cell(number, columns[schema.Index]), schema.Key.Scalar));
-            WriteDetails(detail, key, edits, columns);
-        }
-        WorkbookFormat.UpdateFilter(sheet, schema.Layout.Columns.Count);
-    }
-
-    public void DeleteRow(int row)
-    {
-        if (schema.Details.Count != 0)
-        {
-            var key = Scalars.Read(schema.Key, CellText(sheet.Cell(row, ColumnMap()[schema.Index]), schema.Key.Scalar));
-            foreach (var detail in schema.Details.Values)
-            {
-                var target = book.Worksheet(detail.Field.Name);
-                foreach (var number in OwnedRows(target, key).Values.OrderDescending()) target.Row(number).Delete();
-                WorkbookFormat.UpdateFilter(target, detail.Columns.Count + 2);
-            }
-        }
-        sheet.Row(row).Delete();
-        WorkbookFormat.UpdateFilter(sheet, schema.Layout.Columns.Count);
-    }
-
-    public string Save(string backupDirectory) => Publish(SerializeVerified(), backupDirectory, false)!;
+    public string Save(string backupDirectory) => Publish(SerializeVerified(ReadRows().ToArray()), backupDirectory, false)!;
 
     private string? Publish(byte[] bytes, string backupDirectory, bool dryRun)
     {
@@ -256,9 +213,8 @@ public sealed partial class Workbook : IDisposable
         return SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory, snapshot);
     }
 
-    private byte[] SerializeVerified(IReadOnlyDictionary<string, SourceColumn>? origins = null, ValueAssembler? assembler = null)
+    private byte[] SerializeVerified(DataRow[] before, IReadOnlyDictionary<string, SourceColumn>? origins = null)
     {
-        var before = ReadRows(origins, assembler: assembler).ToArray();
         var links = DetailLinks().ToArray();
         using var buffer = new MemoryStream();
         book.SaveAs(buffer);

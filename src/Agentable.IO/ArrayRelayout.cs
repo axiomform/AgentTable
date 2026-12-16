@@ -56,7 +56,7 @@ public sealed partial class Workbook
             !ValueAssembler.Equal(row.Values, rows[i].Values)).Any())
             throw new TableError("ROUNDTRIP", "Changing the array layout would change logical values", path);
 
-        var bytes = SerializeVerified();
+        var bytes = SerializeVerified(candidate);
         var impact = new MigrationImpact(rows.Count, previous, plan.Order, [], [], 0, 0, 0,
             assembler.DefaultedCells, detailCounts, moved);
         return new(plan, impact, Revision, Publish(bytes, backupDirectory, dryRun));

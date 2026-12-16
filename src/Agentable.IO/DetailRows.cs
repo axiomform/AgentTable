@@ -16,25 +16,32 @@ public sealed partial class Workbook
         }
     }
 
-    private Dictionary<int, int> OwnedRows(IXLWorksheet target, object key)
+    private sealed class DetailIndex
     {
-        Dictionary<int, int> owned = [];
+        public Dictionary<object, Dictionary<int, int>> Owners { get; } = [];
+        public int LastRow { get; set; } = 1;
+    }
+
+    private DetailIndex IndexDetails(IXLWorksheet target)
+    {
+        var index = new DetailIndex();
         foreach (var row in DataRows(target))
         {
             var owner = Scalars.Read(schema.Key, CellText(target.Cell(row, 1), schema.Key.Scalar));
-            if (!Equals(key, owner)) continue;
             var position = (int)Scalars.Read(DetailSchema.Position, CellText(target.Cell(row, 2), ScalarType.Int));
+            if (!index.Owners.TryGetValue(owner, out var owned)) index.Owners.Add(owner, owned = []);
             owned.Add(position, row);
+            index.LastRow = row;
         }
-        return owned;
+        return index;
     }
 
-    private void WriteDetails(DetailSchema detail, object key, Assignments.DetailEdits edits, Dictionary<string, int> columns)
+    private void WriteDetails(DetailSchema detail, DetailIndex index, object key, Assignments.DetailEdits edits,
+        Dictionary<string, int> columns)
     {
         var name = detail.Field.Name;
         var target = book.Worksheet(name);
-        var owned = OwnedRows(target, key);
-        var appended = target.LastRowUsed(XLCellsUsedOptions.Contents)!.RowNumber();
+        var owned = index.Owners.GetValueOrDefault(key) ?? [];
         var next = owned.Count;
         foreach (var (position, cells) in edits.Elements)
         {
@@ -42,23 +49,22 @@ public sealed partial class Workbook
             {
                 if (position != next++)
                     throw new TableError("ARRAY_GAP", $"Cannot skip a position when appending {name}[{position}]", path, field: name);
-                if (++appended > XLHelper.MaxRowNumber)
+                if (++index.LastRow > XLHelper.MaxRowNumber)
                     throw new TableError("ARRAY_LENGTH", $"No free rows at the end of {name}", path, field: name);
-                row = appended;
+                row = index.LastRow;
                 SetLiteral(target.Cell(row, 1), AsCell(schema.Key, Scalars.Text(key)));
                 target.Cell(row, 2).Value = position;
             }
             foreach (var (member, text) in cells)
             {
                 var column = member.Insert(name.Length, "[]");
-                SetLiteral(target.Cell(row, columns[column]), AsCell(schema.ByName[column].Field, text));
+                SetValue(target.Cell(row, columns[column]), schema.ByName[column].Field, text);
             }
         }
         int width = detail.Columns.Count + 2;
         if (edits.Replace)
             foreach (var (position, row) in owned)
                 if (position >= edits.Elements.Count) target.Range(row, 1, row, width).Clear(XLClearOptions.Contents);
-        WorkbookFormat.UpdateFilter(target, width);
     }
 
     private sealed record DetailRow(int SourceRow, object? Value);

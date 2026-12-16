@@ -57,7 +57,7 @@ public sealed class WorkspaceTests : TestWorkspace
         var ws = Seed();
         var original = File.ReadAllBytes(Xlsx);
         var added = ws.Add("Item", new Dictionary<string, string> { ["id"] = "2", ["name"] = "=1+1" });
-        Assert.Equal(original, File.ReadAllBytes(added.Backup));
+        Assert.Equal(original, File.ReadAllBytes(added.Backup!));
         var row = ws.Get("Item", "2");
         Assert.Equal("=1+1", row.Values["name"]);
         Assert.Equal(0, row.Values["price"]);

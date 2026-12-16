@@ -5,7 +5,6 @@ using System.Globalization;
 namespace Agentable.Application;
 
 public sealed record TableSource(TableSchema Schema, string Xml, string Xlsx);
-public sealed record RowChange(object Key, string Backup);
 public sealed record TableSummary(string Table, int Rows);
 public sealed record ValidationReport(IReadOnlyList<TableSummary> Tables, IReadOnlyList<TableError> Errors);
 
@@ -211,31 +210,18 @@ public sealed class Workspace
             ?? throw new TableError("ROW_NOT_FOUND", $"Table {data.Schema.Name} has no row with primary key '{key}'");
     }
 
-    public RowChange Add(string name, IReadOnlyDictionary<string, string> values)
+    public RowWrite Apply(string name, IReadOnlyList<RowEdit> edits, bool dryRun = false, string? ifMatch = null)
     {
-        var table = Find(name);
-        using var workbook = Open(table);
-        workbook.Read();
-        workbook.WriteRow(null, values);
-        return new(Scalars.Read(table.Schema.Key, values[table.Schema.Index]), workbook.Save(Backups));
+        using var workbook = Open(Find(name), ifMatch);
+        return workbook.EditRows(edits, Backups, dryRun);
     }
 
-    public RowChange Update(string name, string key, IReadOnlyDictionary<string, string> values)
-    {
-        if (values.Count == 0) throw new TableError("SET", "Specify at least one field with --set");
-        var table = Find(name);
-        using var workbook = Open(table);
-        var row = Lookup(workbook.Read(), key);
-        workbook.WriteRow(row.SourceRow, values);
-        return new(row.Values[table.Schema.Index], workbook.Save(Backups));
-    }
+    public RowWrite Add(string name, IReadOnlyDictionary<string, string> values, bool dryRun = false, string? ifMatch = null)
+        => Apply(name, [new RowEdit.Add(values)], dryRun, ifMatch);
 
-    public RowChange Delete(string name, string key)
-    {
-        var table = Find(name);
-        using var workbook = Open(table);
-        var row = Lookup(workbook.Read(), key);
-        workbook.DeleteRow(row.SourceRow);
-        return new(row.Values[table.Schema.Index], workbook.Save(Backups));
-    }
+    public RowWrite Update(string name, string key, IReadOnlyDictionary<string, string> values,
+        bool dryRun = false, string? ifMatch = null) => Apply(name, [new RowEdit.Update(key, values)], dryRun, ifMatch);
+
+    public RowWrite Delete(string name, string key, bool dryRun = false, string? ifMatch = null)
+        => Apply(name, [new RowEdit.Delete(key)], dryRun, ifMatch);
 }

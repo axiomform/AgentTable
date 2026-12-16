@@ -29,7 +29,14 @@ try {
     & $cli -w $work xlsx create --all
     & $cli -w $work row add Monster --set id=101 --set level=2 --set skill_id=7 `
         --set reward.item_id=1001 --set total_exp=9007199254740993
-    & $cli -w $work row add Skill --set id=7 --set name=Echo
+    $edits = '{"operations":[{"op":"add","set":{"id":7,"name":"Echo"}}]}'
+    Set-Content -LiteralPath 'Skill changes.json' -Value $edits -Encoding utf8
+    $preview = & $cli -w $work --json row apply Skill --file 'Skill changes.json' --dry-run | ConvertFrom-Json
+    if (!$preview.data.revision -or $null -ne $preview.data.backup) { throw 'Expected a read-only batch preview.' }
+    $applied = $edits | & $cli -w $work --json row apply Skill --stdin --if-match $preview.data.revision | ConvertFrom-Json
+    if ($applied.data.impact.added -ne 1 -or !(Test-Path -LiteralPath $applied.data.backup)) {
+        throw 'Expected a single backed-up skill edit.'
+    }
     & $cli -w $work row add Stage --set id=42 --set 'cost={"item_id":1001}' --set 'enemy_ids=[101,102]' `
         --set 'rewards=[{"item_id":1002,"count":5,"rarity":"RARE"},{"item_id":1001}]' `
         --set 'info.bonus_ids=["18446744073709551615"]' --set 'tiers=["COMMON","RARE"]' `

@@ -114,7 +114,7 @@ public sealed partial class Workbook
         WorkbookFormat.Apply(book, schema, plan.Order);
         Layout = WorkbookFormat.Inspect(book, schema);
         var assembler = new ValueAssembler(schema.Layout);
-        var bytes = SerializeVerified(origins, assembler);
+        var bytes = SerializeVerified(ReadRows(origins, assembler: assembler).ToArray(), origins);
         var impact = new MigrationImpact(count, beforeOrder, plan.Order, added, dropped,
             removed, converted, filled, assembler.DefaultedCells, detailRows);
         return new(plan, impact, Revision, Publish(bytes, backupDirectory, dryRun));

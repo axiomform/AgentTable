@@ -21,6 +21,7 @@ Use the [V1 acceptance criteria](v1.md#acceptance-criteria) to select regression
 | [V2 types and layouts](v2.md) | [TypeSchemaTests](../tests/Agentable.Tests/TypeSchemaTests.cs) and [CompositeTests](../tests/Agentable.Tests/CompositeTests.cs) cover scope, shared definitions, enums, arrays, physical signatures, defaults, migrations and nested output. |
 | Array worksheets | [DetailTests](../tests/Agentable.Tests/DetailTests.cs) checks owner keys, element positions, changes to array data and migrations. The independent consumer compares equivalent repeated fields stored in different layouts. |
 | Workbook reads, edits or replacement | [WorkspaceTests](../tests/Agentable.Tests/WorkspaceTests.cs) and [MigrationTests](../tests/Agentable.Tests/MigrationTests.cs) cover literal values, backups, locks and stale saves. |
+| Row previews and batches | [RowEditTests](../tests/Agentable.Tests/RowEditTests.cs) checks file and standard input, final-state validation, source positions, both array layouts, conditional writes and one backup per batch. |
 | Signatures or migration plans | [MigrationTests](../tests/Agentable.Tests/MigrationTests.cs) and [CliTests](../tests/Agentable.Tests/CliTests.cs) cover explicit operations, original coordinates and preview impact. |
 | Commands, CLI JSON or diagnostics | [CliTests](../tests/Agentable.Tests/CliTests.cs) and [ValidationTests](../tests/Agentable.Tests/ValidationTests.cs) cover arguments, output streams, exit codes, error order and limits. |
 | Scriban template, protocol or ProtoJSON | [GeneratorTests](../tests/Agentable.Tests/GeneratorTests.cs) check the reference schema, eight scalar types, defaults and staging. The independent consumer tests the actual generated schemas. |
@@ -49,7 +50,7 @@ pwsh -File ./scripts/verify.ps1
 
 1. The script builds and tests in Release, packs the CLI, installs it from a temporary local feed and compares the installed assembly hash with the build.
 2. It copies [GameConfig](../examples/GameConfig) into a temporary directory and runs the installed tool from a separate working directory. The workspace, protocol output and JSON output use independent relative paths.
-3. It copies the [type fixtures](../tests/ConfigConsumer/Schemas), adds Monster and Skill, validates five tables and generates both outputs. It compares workspace paths and file hashes before and after validation and generation, checks that no `AGENTS.md` appeared at the workspace root and verifies a 64-bit price in ProtoJSON.
+3. It copies the [type fixtures](../tests/ConfigConsumer/Schemas), adds Monster and Skill, previews a batch from a file and applies it from standard input with a matching revision. It validates five tables and generates both outputs. It compares workspace paths and file hashes before and after validation and generation, checks that no `AGENTS.md` appeared at the workspace root and verifies a 64-bit price in ProtoJSON.
 4. It runs the independent consumer and removes the temporary directory in a `finally` block.
 
 ## Independent consumer

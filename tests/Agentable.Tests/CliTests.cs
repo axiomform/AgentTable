@@ -4,19 +4,21 @@ using Agentable.Cli;
 
 namespace Agentable.Tests;
 
-public sealed class CliTests : TestWorkspace
+public abstract class CliWorkspace : TestWorkspace
 {
-    private JsonElement Invoke(int expected, params string[] args)
+    protected JsonElement Invoke(int expected, params string[] args)
     {
         var result = RunJson(expected, args);
         return expected == 0 ? result.GetProperty("data") : result.GetProperty("diagnostics")[0];
     }
 
-    private JsonElement RunJson(int expected, params string[] args)
+    protected JsonElement RunJson(int expected, params string[] args) => Pipe("", expected, args);
+
+    protected JsonElement Pipe(string input, int expected, params string[] args)
     {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
-        int code = CliApp.Run(["-w", Root, "--json", .. args], stdout, stderr);
+        int code = CliApp.Run(["-w", Root, "--json", .. args], stdout, stderr, new StringReader(input));
         Assert.True(expected == code, $"Exit {code} for {string.Join(' ', args)}\n{stderr}\n{stdout}");
         Assert.Empty(stderr.ToString());
         var result = JsonSerializer.Deserialize<JsonElement>(stdout.ToString());
@@ -24,6 +26,18 @@ public sealed class CliTests : TestWorkspace
         return result;
     }
 
+    protected Dictionary<string, byte[]> Snapshot() =>
+        Directory.GetFiles(Root, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllBytes);
+
+    protected void Unchanged(Dictionary<string, byte[]> files)
+    {
+        Assert.Equal(files.Keys.Order(), Directory.GetFiles(Root, "*", SearchOption.AllDirectories).Order());
+        Assert.All(files, p => Assert.Equal(p.Value, File.ReadAllBytes(p.Key)));
+    }
+}
+
+public sealed class CliTests : CliWorkspace
+{
     [Fact]
     public void HelpUsesEnglishAndRestoresTheCallersCulture()
     {
