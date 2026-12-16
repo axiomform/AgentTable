@@ -31,6 +31,7 @@ public sealed partial class Workspace
     {
         root = Path.GetFullPath(directory);
         Settings = ReadSettings(root);
+        SchemaTransaction.RequireReady(root);
         exports = Settings.Targets.ToDictionary(p => p.Key, p => new ExportTarget(new(p.Key), p.Value));
         var files = Discover(root).Order(StringComparer.Ordinal).ToArray();
         var reported = new HashSet<string>(StringComparer.Ordinal);
