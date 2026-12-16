@@ -108,7 +108,8 @@ public static class Assignments
                 if (!Write(node, json.RootElement) && path.EndsWith(']'))
                     throw new TableError("ASSIGNMENT", $"Empty array element at {path}", field: path);
             }
-            catch (JsonException ex)
+            // Reading an escaped name or value can reject unpaired surrogates after parsing.
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 throw new TableError("ASSIGNMENT", $"Invalid JSON for {path}: {ex.Message}", field: path);
             }

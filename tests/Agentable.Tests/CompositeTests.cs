@@ -208,6 +208,8 @@ public sealed class CompositeTests : TestWorkspace
             ("cost", """{"item_id":"12","bad":1}""", "ASSIGNMENT"),
             ("cost", """{"item_id":"1","item_id":"2"}""", "ASSIGNMENT"),
             ("cost", """{"item_id":1}""", "ASSIGNMENT"),
+            ("info", """{"label":"\uD800"}""", "ASSIGNMENT"),
+            ("info", """{"\uDC01":"test"}""", "ASSIGNMENT"),
             ("enemy_ids", "[]", "ARRAY_LENGTH"), ("enemy_ids", "[1,2,3,4]", "ARRAY_LENGTH"),
             ("enemy_ids[0]", "", "ARRAY_GAP"), ("enemy_ids[3]", "1", "UNKNOWN_FIELD"),
             ("cost.rarity", "rare", "ENUM_VALUE"), ("flags", "[1]", "ASSIGNMENT"),

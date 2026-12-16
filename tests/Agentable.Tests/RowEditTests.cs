@@ -163,6 +163,35 @@ public sealed class RowEditTests : CliWorkspace
     }
 
     [Fact]
+    public void InvalidUnicodeIsRejectedWithoutPublishingOrReplacingText()
+    {
+        Seed();
+        var file = Path.Combine(Root, "bad.json");
+        File.WriteAllBytes(file, [0xff, 0xfe, 0xff]);
+        var before = Snapshot();
+        var fileError = Invoke(3, "row", "apply", "Item", "--file", file);
+        Assert.Equal("BATCH", fileError.GetProperty("code").GetString());
+        foreach (var invalid in new[]
+        {
+            """{"operations":[{"op":"update","key":1,"set":{"name":"\uD800"}}]}""",
+            """{"operations":[{"op":"update","key":1,"set":{"\uDC01":"text"}}]}""",
+            """{"operations":[{"op":"\uD800","key":1}]}"""
+        })
+        {
+            var error = Apply(invalid, 3).GetProperty("diagnostics")[0];
+            Assert.Equal("BATCH", error.GetProperty("code").GetString());
+        }
+        const string repair = """{"repairs":[{"location":"Data!B2","expect":"\uD800","value":"A"}]}""";
+        var diagnostic = Pipe(repair, 3, "row", "repair", "Item", "--stdin").GetProperty("diagnostics")[0];
+        Assert.Equal("BATCH", diagnostic.GetProperty("code").GetString());
+        Assert.Equal("repairs[0]", diagnostic.GetProperty("location").GetString());
+        const string valid = """{"operations":[{"op":"update","key":1,"set":{"name":"\ud83e\udd84"}}]}""";
+        var changes = Apply(valid, 0, "--dry-run").GetProperty("data").GetProperty("changes");
+        Assert.Equal("\U0001F984", changes[0].GetProperty("after").GetProperty("name").GetString());
+        Unchanged(before);
+    }
+
+    [Fact]
     public void EarlierDeletesDoNotShiftFailureCoordinatesOrPublishAnyRows()
     {
         var ws = Seed();

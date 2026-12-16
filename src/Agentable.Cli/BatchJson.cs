@@ -25,6 +25,7 @@ internal static class BatchJson
     {
         if (stdin == (file != null) || file is "")
             throw new TableError("SELECTION", "Specify exactly one of --file <path> or --stdin");
+        int index = -1;
         try
         {
             var text = file == null ? input.ReadToEnd() : new UTF8Encoding(false, true).GetString(File.ReadAllBytes(file));
@@ -36,21 +37,22 @@ internal static class BatchJson
                 edits.GetArrayLength() == 0)
                 throw new TableError("BATCH", $"Expected an object containing only a nonempty {property} array", file);
             var result = new T[edits.GetArrayLength()];
-            int index = 0;
             foreach (var edit in edits.EnumerateArray())
-            {
-                try { result[index] = parse(edit); }
-                catch (TableError ex)
-                {
-                    throw new TableError(ex.Code, ex.Message, file, $"{property}[{index}]", ex.Field);
-                }
-                index++;
-            }
+                result[++index] = parse(edit);
             return result;
+        }
+        catch (TableError ex) when (index >= 0)
+        {
+            throw new TableError(ex.Code, ex.Message, file, $"{property}[{index}]", ex.Field);
         }
         catch (JsonException ex)
         {
             throw new TableError("BATCH", $"Invalid batch JSON: {ex.Message}", file, $"L{ex.LineNumber + 1}");
+        }
+        // System.Text.Json also checks escaped surrogate pairs when decoding property names and string values.
+        catch (InvalidOperationException ex)
+        {
+            throw new TableError("BATCH", $"Invalid batch JSON: {ex.Message}", file, index < 0 ? null : $"{property}[{index}]");
         }
         catch (DecoderFallbackException)
         {
