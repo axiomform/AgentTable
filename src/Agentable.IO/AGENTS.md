@@ -14,3 +14,9 @@
 - Keep lock and conflict checks in the publication path. Compare the current file with the original bytes even when their lengths match. On conflict, leave the latest workbook and backup directory untouched.
 - Use a temporary file beside the workbook, preserve the original bytes in the backup and clean up temporary files on failure.
 - Exercise [workbook integrity checks](../../docs/verification.md#workbook-integrity) with real XLSX files in temporary directories. Review `WorkspaceTests` and `MigrationTests` for regression cases.
+
+## Schema edits
+
+- Patch only the requested declarations and their bound references. Reload the candidate XML through the regular schema reader. Keep unedited files byte-identical.
+- Prepare and reopen each affected workbook in memory before [grouped publication](../../docs/v5.md#publication-restore-and-recovery). Keep shared member fills inside existing array elements and preserve absent slots.
+- Check the complete source set and verify backup hashes. Recovery must leave unfamiliar versions intact. Exercise late conflicts, rollback and interrupted publication in `SchemaTransactionTests`.
