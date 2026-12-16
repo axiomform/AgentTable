@@ -39,12 +39,16 @@ public sealed class CliTests : TestWorkspace
     }
 
     [Fact]
-    public void GuideCreationPreservesLocalInstructions()
+    public void CommandsUseExistingDirectoriesWithoutManagingAgentInstructions()
     {
-        var guide = Invoke(0, "init").GetProperty("guide").GetString()!;
-        Assert.Contains("--dry-run", File.ReadAllText(guide));
+        Assert.Equal("ARGUMENT", Invoke(2, "init").GetProperty("code").GetString());
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Root));
+        Invoke(0, "schema", "create", "Item");
+        var guide = Path.Combine(Root, "AGENTS.md");
+        Assert.False(File.Exists(guide));
         File.WriteAllText(guide, "existing guide");
-        Invoke(0, "init");
+        Invoke(0, "xlsx", "create", "Item");
+        Invoke(0, "validate");
         Assert.Equal("existing guide", File.ReadAllText(guide));
     }
 

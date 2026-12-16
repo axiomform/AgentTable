@@ -1,4 +1,3 @@
-using System.Text;
 using Agentable.Core;
 using Agentable.IO;
 
@@ -25,25 +24,6 @@ public sealed class Workspace
             if (!sources.TryAdd(schema.Name, new(schema, file, xlsx)))
                 throw new TableError("DUPLICATE_TABLE", $"Table {schema.Name} is already defined in {sources[schema.Name].Xml}", file);
         }
-    }
-
-    public static string Initialize(string directory)
-    {
-        var path = Path.Combine(Directory.CreateDirectory(directory).FullName, "AGENTS.md");
-        if (!File.Exists(path))
-        {
-            const string guide = """
-                # Configuration workspace
-
-                - Keep `Name.table.xml` and `Name.xlsx` together. Define fields only in XML. On the `Data` worksheet, put field names in row 1 and start data in row 2.
-                - Inspect the workspace with `agentable -w . schema list` and `agentable -w . xlsx diff <table>`. Specify each change explicitly with `--add`, `--drop`, `--rename`, `--convert`, or `--rekey`. Preview `xlsx sync` with `--dry-run` first.
-                - Use `row add`, `row get`, `row list`, `row update`, and `row delete` to work with rows. Enter 64-bit integers as text. Do not use formulas.
-                - Run `agentable -w . validate`, then `agentable -w . generate --proto-out ./out/proto --json-out ./out/json`.
-                - Keep local backups in `.agentable/backups`. Never use generated files as inputs.
-                """;
-            SafeFiles.Create(path, Encoding.UTF8.GetBytes(guide + "\n"));
-        }
-        return path;
     }
 
     private static readonly HashSet<string> IgnoredDirectories = new(StringComparer.OrdinalIgnoreCase)

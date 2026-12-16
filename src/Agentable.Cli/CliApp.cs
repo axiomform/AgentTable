@@ -33,9 +33,6 @@ public sealed class CliApp
         root.Options.OfType<VersionOption>().Single().Description = "Show version information";
         root.Add(workspace);
         root.Add(json);
-        var init = new Command("init", "Create the workspace and AGENTS.md without overwriting existing files");
-        root.Add(init);
-        init.SetAction(p => Print(p, new { guide = Workspace.Initialize(p.GetValue(workspace)!) }));
         RegisterSchemas();
         RegisterWorkbooks();
         RegisterRows();
