@@ -7,6 +7,7 @@
     <Project Path="src/Agentable.Cli/Agentable.Cli.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Agentable.Benchmarks/Agentable.Benchmarks.csproj" />
     <Project Path="tests/Agentable.Tests/Agentable.Tests.csproj" />
   </Folder>
 </Solution>
