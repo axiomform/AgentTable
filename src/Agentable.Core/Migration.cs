@@ -5,6 +5,7 @@ public sealed record Migration
     public string[] Add { get; init; } = [];
     public string[] Drop { get; init; } = [];
     public string[] Convert { get; init; } = [];
+    public string[] Relayout { get; init; } = [];
     public Dictionary<string, string> Rename { get; init; } = [];
     public Dictionary<string, string> Fill { get; init; } = [];
     public bool Reorder { get; init; }
@@ -33,6 +34,7 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
 
     public MigrationPlan Plan(TableSchema table, Migration request)
     {
+        if (request.Relayout.Length > 0) return ArrayRelayout.Prepare(this, table, request).Plan;
         if (Bindings.Count == 0 && !request.Adopt)
             throw Conflict("This workbook has no field signatures. Check the headers and run sync with --adopt");
         if (Bindings.Count > 0 && request.Adopt)
@@ -125,7 +127,8 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
 public sealed record MigrationPlan(string[] Order, IReadOnlyDictionary<string, string> SourceByTarget, Migration Operations);
 public sealed record MigrationImpact(int RowCount, string[] BeforeOrder, string[] AfterOrder,
     string[] AddedColumns, string[] DroppedColumns, long NonEmptyValuesRemoved, long ConvertedCells,
-    long FilledCells, long DefaultedCells, IReadOnlyDictionary<string, int> DetailRowCounts);
+    long FilledCells, long DefaultedCells, IReadOnlyDictionary<string, int> DetailRowCounts,
+    IReadOnlyDictionary<string, long>? RelocatedElements = null);
 public sealed record MigrationResult(MigrationPlan Plan, MigrationImpact Impact, string? Backup);
 
 public sealed record ExtraColumn(string Name, ColumnBinding? Before, bool? Reserved);

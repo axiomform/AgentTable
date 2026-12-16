@@ -260,6 +260,7 @@ public sealed class CliApp
         var drop = Many("--drop", "Name of the column to remove along with its data");
         var rename = Many("--rename", "Rename a field with old=new and keep its field number");
         var convert = Many("--convert", "Target field name for a type conversion");
+        var relayout = Many("--relayout", "Move a top-level array between columns and a sheet, keeping its type and number");
         var fill = Many("--fill", "Fill a new column with a literal using name=value");
         var reorder = new Option<bool>("--reorder") { Description = "Reorder columns to match the XML schema" };
         var rekey = new Option<bool>("--rekey") { Description = "Confirm a change of primary key" };
@@ -267,13 +268,14 @@ public sealed class CliApp
         var adopt = new Option<bool>("--adopt") { Description = "Record field signatures for an untracked workbook with matching headers" };
         var preview = new Option<bool>("--dry-run") { Description = "Verify the candidate file and report migration impact without writing changes" };
         Bind(group, new("sync", "Apply explicit migration operations to one table")
-            { target, add, drop, rename, convert, fill, reorder, rekey, refresh, adopt, preview },
+            { target, add, drop, rename, convert, relayout, fill, reorder, rekey, refresh, adopt, preview },
             (ws, p) => ws.Sync(p.GetValue(target)!, new Migration
             {
                 Add = p.GetValue(add) ?? [],
                 Drop = p.GetValue(drop) ?? [],
                 Rename = Pairs(p, rename),
                 Convert = p.GetValue(convert) ?? [],
+                Relayout = p.GetValue(relayout) ?? [],
                 Fill = Pairs(p, fill),
                 Reorder = p.GetValue(reorder),
                 Rekey = p.GetValue(rekey),

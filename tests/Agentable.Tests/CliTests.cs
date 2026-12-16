@@ -198,6 +198,23 @@ public sealed class CliTests : TestWorkspace
     }
 
     [Fact]
+    public void CliPreviewsAnArrayLayoutMoveWithoutChangingData()
+    {
+        Invoke(0, "schema", "create", "Item", "--field", "id:int", "--field", "ids:int[]:sheet");
+        Invoke(0, "xlsx", "create", "Item");
+        Invoke(0, "row", "add", "Item", "--set", "id=1", "--set", "ids=[5,7]");
+        var row = Invoke(0, "row", "get", "Item", "--key", "1");
+        var before = File.ReadAllBytes(Xlsx);
+        Replace("layout=\"sheet\"", "maxItems=\"2\"");
+        var preview = Invoke(0, "xlsx", "sync", "Item", "--relayout", "ids", "--dry-run");
+        Assert.Equal(2, preview.GetProperty("impact").GetProperty("relocatedElements").GetProperty("ids").GetInt32());
+        Assert.Equal(before, File.ReadAllBytes(Xlsx));
+        var applied = Invoke(0, "xlsx", "sync", "Item", "--relayout", "ids");
+        Assert.Equal(preview.GetProperty("impact").GetRawText(), applied.GetProperty("impact").GetRawText());
+        Assert.Equal(row.GetRawText(), Invoke(0, "row", "get", "Item", "--key", "1").GetRawText());
+    }
+
+    [Fact]
     public void AllErrorsUsesOneDiagnosticArrayAndRespectsTheWorkspaceLimit()
     {
         Seed();

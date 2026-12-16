@@ -304,4 +304,110 @@ public sealed class DetailTests : TestWorkspace
         Assert.True(ws.Diff("Item").Tracked);
         Assert.Equal(long.MinValue, Assert.Single(ArrayOf(ws, "values", "18446744073709551615")));
     }
+
+    [Fact]
+    public void RelayoutPreservesOrderedValuesPhysicalBlanksAndGeneratedOutputsInBothDirections()
+    {
+        var ws = Filled();
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            book.Worksheet("drops").Cell("B2").Value = 1;
+            book.Worksheet("drops").Cell("B3").Value = 0;
+            book.Save();
+        }
+        var output = Path.Combine(Root, "Generated");
+        var original = Assert.Single(ConfigGenerator.Generate(ws.LoadAll(), output, output));
+        var proto = File.ReadAllBytes(original.Proto);
+        var json = File.ReadAllBytes(original.Json);
+        var xml = File.ReadAllText(Xml);
+        File.WriteAllText(Xml, xml.Replace("type=\"Stack[]\" layout=\"sheet\"", "type=\"Stack[]\" maxItems=\"2\"")
+            .Replace("type=\"string[]\" layout=\"sheet\"", "type=\"string[]\" layout=\"columns\""));
+        ws = new Workspace(Root);
+        var before = Snapshot();
+        Assert.True(ws.Diff("Item").NeedsSync);
+        Error("MIGRATION", () => ws.Sync("Item", new() { Relayout = ["labels"] }, true));
+        Error("MIGRATION", () => ws.Sync("Item", new() { Relayout = ["labels", "drops"], Drop = ["drops"] }, false));
+        Error("MIGRATION", () => ws.Sync("Item", new() { Refresh = true }, false));
+        var request = new Migration { Relayout = ["drops", "labels"] };
+        var preview = ws.Sync("Item", request, true);
+        Assert.Equal(3, preview.Impact.RelocatedElements!["drops"]);
+        Assert.Equal(4, preview.Impact.RelocatedElements["labels"]);
+        Assert.Equal(0, preview.Impact.NonEmptyValuesRemoved);
+        Unchanged(before);
+        var result = ws.Sync("Item", request, false);
+        Assert.Equal(JsonSerializer.Serialize(preview.Impact), JsonSerializer.Serialize(result.Impact));
+        Assert.Equal(before[Xlsx], File.ReadAllBytes(result.Backup!));
+        Assert.False(ws.Diff("Item").NeedsSync);
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            Assert.False(book.TryGetWorksheet("drops", out _));
+            var data = book.Worksheet("Data");
+            Assert.Equal("drops[1].item_id", data.Cell("F1").GetString());
+            Assert.Equal("18446744073709551615", data.Cell("F2").GetString());
+            Assert.True(data.Cell("G2").IsEmpty());
+        }
+        ConfigGenerator.Generate(ws.LoadAll(), output, output);
+        Assert.Equal(proto, File.ReadAllBytes(original.Proto));
+        Assert.Equal(json, File.ReadAllBytes(original.Json));
+        File.WriteAllText(Xml, xml);
+        ws = new Workspace(Root);
+        request = request with { Reorder = true };
+        before = Snapshot();
+        ws.Sync("Item", request, true);
+        Unchanged(before);
+        ws.Sync("Item", request, false);
+        Assert.False(ws.Diff("Item").NeedsSync);
+        Assert.False(ws.Diff("Item").OrderDiffers);
+        ConfigGenerator.Generate(ws.LoadAll(), output, output);
+        Assert.Equal(proto, File.ReadAllBytes(original.Proto));
+        Assert.Equal(json, File.ReadAllBytes(original.Json));
+        using var restored = new XLWorkbook(Xlsx);
+        Assert.True(restored.Worksheet("drops").Cell("D3").IsEmpty());
+        Assert.Equal("18446744073709551615", restored.Worksheet("drops").Cell("C3").GetString());
+        Assert.False(restored.Worksheet("labels").Cell("C2").HasFormula);
+    }
+
+    [Fact]
+    public void RelayoutRejectsSmallCapacityAndChangedMemberNumbersWithoutWrites()
+    {
+        Filled();
+        var xml = File.ReadAllText(Xml);
+        var request = new Migration { Relayout = ["drops"] };
+        var columns = xml.Replace("type=\"Stack[]\" layout=\"sheet\"", "type=\"Stack[]\" maxItems=\"1\"");
+        File.WriteAllText(Xml, columns);
+        var ws = new Workspace(Root);
+        var before = Snapshot();
+        foreach (var preview in new[] { true, false })
+            Assert.Equal("drops!B3", Error("ARRAY_LENGTH", () => ws.Sync("Item", request, preview)).Location);
+        Unchanged(before);
+        File.WriteAllText(Xml, columns.Replace("no=\"1\" name=\"item_id\"", "no=\"8\" name=\"item_id\""));
+        ws = new Workspace(Root);
+        before = Snapshot();
+        Error("MIGRATION", () => ws.Sync("Item", request, false));
+        Unchanged(before);
+    }
+
+    [Fact]
+    public void RelayoutRejectsAnElementWhoseOnlyEvidenceIsTheDetailLink()
+    {
+        File.WriteAllText(Xml, """
+            <table name="Item" index="id">
+              <struct name="Point"><field no="1" name="x" type="int" default="0"/></struct>
+              <field no="1" name="id" type="int"/>
+              <field no="2" name="points" type="Point[]" layout="sheet"/>
+            </table>
+            """);
+        var ws = new Workspace(Root);
+        ws.CreateWorkbook("Item");
+        ws.Add("Item", new Dictionary<string, string> { ["id"] = "1", ["points"] = "[{}]" });
+        Assert.Single(ArrayOf(ws, "points"));
+        ws = Replace("layout=\"sheet\"", "maxItems=\"1\"");
+        var before = Snapshot();
+        foreach (var preview in new[] { true, false })
+        {
+            var error = Error("EMPTY_ELEMENT", () => ws.Sync("Item", new() { Relayout = ["points"] }, preview));
+            Assert.Equal("points!2:2", error.Location);
+        }
+        Unchanged(before);
+    }
 }

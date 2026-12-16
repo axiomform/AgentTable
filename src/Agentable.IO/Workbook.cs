@@ -126,7 +126,9 @@ public sealed partial class Workbook : IDisposable
     private static string SourceSheet(string name, IReadOnlyDictionary<string, SourceColumn>? origins) =>
         origins?.FirstOrDefault(p => DetailSchema.Sheet(p.Key) == name).Value?.Sheet ?? name;
 
-    private Dictionary<string, int> ColumnMap() => Layout.Headers.GroupBy(DetailSchema.Sheet)
+    private Dictionary<string, int> ColumnMap() => ColumnMap(Layout.Headers);
+
+    private static Dictionary<string, int> ColumnMap(string[] order) => order.GroupBy(DetailSchema.Sheet)
         .SelectMany(g => g.Select((name, i) => (name, column: i + (g.Key == "Data" ? 1 : 3))))
         .ToDictionary(x => x.name, x => x.column);
 
@@ -195,6 +197,7 @@ public sealed partial class Workbook : IDisposable
             throw new TableError(ex.Code, ex.Message, path, cell.Worksheet.Name + "!" + cell.Address, name);
         }
     }
+
     public void WriteRow(int? row, IReadOnlyDictionary<string, string> values)
     {
         var columns = ColumnMap();

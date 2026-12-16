@@ -7,6 +7,8 @@ public sealed partial class Workbook
 {
     public MigrationResult Migrate(Migration request, string backupDirectory, bool dryRun)
     {
+        if (request.Relayout.Length != 0)
+            return MoveArrays(ArrayRelayout.Prepare(Layout, schema, request), backupDirectory, dryRun);
         var plan = Layout.Plan(schema, request);
         request = plan.Operations;
         var beforeOrder = Layout.Headers;
