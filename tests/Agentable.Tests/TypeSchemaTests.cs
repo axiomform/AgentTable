@@ -146,7 +146,7 @@ public sealed class TypeSchemaTests : TestWorkspace
         var folder = Directory.CreateDirectory(Path.Combine(Root, "Generated"));
         var copy = Path.Combine(folder.FullName, "Item.table.xml");
         var schema = new SchemaXml().Load(Xml);
-        SchemaXml.Create(copy, schema);
+        new SchemaXml().Create(copy, schema);
         var actual = new SchemaXml().Load(copy);
         Assert.Equal(schema.Layout.Columns.Select(c => c.Binding), actual.Layout.Columns.Select(c => c.Binding));
         Assert.Equal(1, actual.Fields[1].MinItems);

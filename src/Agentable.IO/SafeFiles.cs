@@ -9,7 +9,8 @@ public static class SafeFiles
         WithTemp(path, bytes, temp => File.Move(temp, path, false));
     }
 
-    public static string ReplaceWorkbook(string path, byte[] original, byte[] updated, string backupDir)
+    public static string ReplaceWorkbook(string path, byte[] original, byte[] updated, string backupDir,
+        SchemaSnapshot? snapshot = null)
     {
         var backup = Path.Combine(backupDir, $"{Path.GetFileNameWithoutExtension(path)}.{DateTime.UtcNow:yyyyMMddHHmmssfff}.{Guid.NewGuid():N}.xlsx");
         WithTemp(path, updated, temp =>
@@ -23,6 +24,7 @@ public static class SafeFiles
             file.ReadExactly(current);
             if (!original.AsSpan().SequenceEqual(current))
                 throw Changed();
+            snapshot?.CheckCurrent();
             Directory.CreateDirectory(backupDir);
             File.Replace(temp, path, backup);
         });

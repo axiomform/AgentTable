@@ -146,6 +146,11 @@ public sealed class CliApp
     private static Option<string> Required(string flag, string help) =>
         new(flag) { Required = true, Description = help };
 
+    private static Option<string> IfMatch() => new("--if-match")
+    {
+        Description = "Require the input workbook and schema revision from a previous preview"
+    };
+
     private static Option<string[]> Many(string flag, string help, bool required = false) =>
         new(flag) { Required = required, Description = help + " (repeatable)", Arity = ArgumentArity.OneOrMore };
 
@@ -267,8 +272,9 @@ public sealed class CliApp
         var refresh = new Option<bool>("--refresh") { Description = "Refresh styles, comments, and Excel validation rules" };
         var adopt = new Option<bool>("--adopt") { Description = "Record field signatures for an untracked workbook with matching headers" };
         var preview = new Option<bool>("--dry-run") { Description = "Verify the candidate file and report migration impact without writing changes" };
+        var ifMatch = IfMatch();
         Bind(group, new("sync", "Apply explicit migration operations to one table")
-            { target, add, drop, rename, convert, relayout, fill, reorder, rekey, refresh, adopt, preview },
+            { target, add, drop, rename, convert, relayout, fill, reorder, rekey, refresh, adopt, preview, ifMatch },
             (ws, p) => ws.Sync(p.GetValue(target)!, new Migration
             {
                 Add = p.GetValue(add) ?? [],
@@ -281,7 +287,7 @@ public sealed class CliApp
                 Rekey = p.GetValue(rekey),
                 Refresh = p.GetValue(refresh),
                 Adopt = p.GetValue(adopt)
-            }, p.GetValue(preview)));
+            }, p.GetValue(preview), p.GetValue(ifMatch)));
     }
 
     private void RegisterRows()

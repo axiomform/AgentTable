@@ -181,6 +181,33 @@ public sealed class CliTests : TestWorkspace
     }
 
     [Fact]
+    public void RevisionBindsPreviewToTheWorkbookAndTableXml()
+    {
+        var workspace = Seed();
+        string[] sync = ["xlsx", "sync", "Item", "--refresh"];
+        string Preview() => Invoke(0, [.. sync, "--dry-run"]).GetProperty("revision").GetString()!;
+        var original = Preview();
+        Assert.Equal(64, original.Length);
+        Assert.Equal(original, Preview());
+        workspace.Update("Item", "1", new Dictionary<string, string> { ["price"] = "101" });
+        var edited = Preview();
+        Assert.NotEqual(original, edited);
+        var latest = File.ReadAllBytes(Xlsx);
+        var backups = Directory.GetFiles(Root, "*.xlsx", SearchOption.AllDirectories);
+        Assert.Equal("CONFLICT", Invoke(3, [.. sync, "--if-match", original]).GetProperty("code").GetString());
+        Replace("default=\"0\"", "default=\"1\"");
+        Assert.Equal("CONFLICT", Invoke(3, [.. sync, "--if-match", edited]).GetProperty("code").GetString());
+        Error("CONFLICT", () => workspace.Sync("Item", new() { Refresh = true }, false, edited));
+        Assert.Equal(latest, File.ReadAllBytes(Xlsx));
+        Assert.Equal(backups.Order(), Directory.GetFiles(Root, "*.xlsx", SearchOption.AllDirectories).Order());
+        Assert.Empty(Directory.GetFiles(Root, "*.tmp", SearchOption.AllDirectories));
+        var revision = Preview();
+        var applied = Invoke(0, [.. sync, "--if-match", revision]);
+        Assert.Equal(revision, applied.GetProperty("revision").GetString());
+        Assert.Equal(latest, File.ReadAllBytes(applied.GetProperty("backup").GetString()!));
+    }
+
+    [Fact]
     public void MigrationsAreExplicitAndReadOnlyOnFailure()
     {
         Seed();

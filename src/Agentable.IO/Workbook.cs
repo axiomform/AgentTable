@@ -11,15 +11,22 @@ public sealed partial class Workbook : IDisposable
     private readonly string path;
     private readonly byte[] original;
     private readonly TableSchema schema;
+    private readonly SchemaSnapshot snapshot;
+    private string? revision;
+    public string Revision => revision ??= snapshot.Revision(original);
     public SheetLayout Layout { get; private set; }
 
-    public Workbook(string path, TableSchema schema) : this(path, schema, File.ReadAllBytes(path)) { }
+    public Workbook(string path, TableSchema schema, SchemaSnapshot? snapshot = null, string? ifMatch = null)
+        : this(path, schema, File.ReadAllBytes(path), snapshot, ifMatch) { }
 
-    private Workbook(string path, TableSchema schema, byte[] bytes)
+    private Workbook(string path, TableSchema schema, byte[] bytes, SchemaSnapshot? snapshot = null, string? ifMatch = null)
     {
         this.schema = schema;
         this.path = path;
         original = bytes;
+        this.snapshot = snapshot ?? SchemaSnapshot.Empty;
+        if (ifMatch != null && ifMatch != Revision)
+            throw new TableError("CONFLICT", "Workbook or schema revision changed. Preview again", path);
         // ClosedXML reads the original package again when saving to another stream.
         source = new MemoryStream(bytes, writable: false);
         try
@@ -241,8 +248,13 @@ public sealed partial class Workbook : IDisposable
         WorkbookFormat.UpdateFilter(sheet, schema.Layout.Columns.Count);
     }
 
-    public string Save(string backupDirectory) =>
-        SafeFiles.ReplaceWorkbook(path, original, SerializeVerified(), backupDirectory);
+    public string Save(string backupDirectory) => Publish(SerializeVerified(), backupDirectory, false)!;
+
+    private string? Publish(byte[] bytes, string backupDirectory, bool dryRun)
+    {
+        if (dryRun) return null;
+        return SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory, snapshot);
+    }
 
     private byte[] SerializeVerified(IReadOnlyDictionary<string, SourceColumn>? origins = null, ValueAssembler? assembler = null)
     {

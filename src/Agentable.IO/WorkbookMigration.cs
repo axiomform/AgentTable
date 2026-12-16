@@ -117,7 +117,7 @@ public sealed partial class Workbook
         var bytes = SerializeVerified(origins, assembler);
         var impact = new MigrationImpact(count, beforeOrder, plan.Order, added, dropped,
             removed, converted, filled, assembler.DefaultedCells, detailRows);
-        return new(plan, impact, dryRun ? null : SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory));
+        return new(plan, impact, Revision, Publish(bytes, backupDirectory, dryRun));
 
         TableError Conflict(string reason) => new("MIGRATION", reason, path);
     }

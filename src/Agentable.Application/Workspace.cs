@@ -117,7 +117,7 @@ public sealed class Workspace
         }
         Directory.CreateDirectory(folder);
         var table = new TableSource(schema, Path.Combine(folder, name + ".table.xml"), Path.Combine(folder, name + ".xlsx"));
-        SchemaXml.Create(table.Xml, schema);
+        schemas.Create(table.Xml, schema);
         sources.Add(name, table);
         return table;
     }
@@ -130,13 +130,13 @@ public sealed class Workspace
         return table.Xlsx;
     }
 
-    private static Workbook Open(TableSource source)
+    private Workbook Open(TableSource source, string? ifMatch = null)
     {
         if (!File.Exists(source.Xlsx))
             throw new TableError("XLSX_MISSING", $"Run 'xlsx create {source.Schema.Name}' first", source.Xlsx);
         if (File.GetAttributes(source.Xlsx).HasFlag(FileAttributes.ReparsePoint))
             throw new TableError("XLSX_LINK", "Workbook paths cannot be links", source.Xlsx);
-        return new Workbook(source.Xlsx, source.Schema);
+        return new Workbook(source.Xlsx, source.Schema, schemas.Snapshot(source.Xml, source.Schema), ifMatch);
     }
 
     public LayoutDiff Diff(string name)
@@ -146,9 +146,9 @@ public sealed class Workspace
         return workbook.Layout.Compare(table.Schema);
     }
 
-    public MigrationResult Sync(string name, Migration actions, bool dryRun)
+    public MigrationResult Sync(string name, Migration actions, bool dryRun, string? ifMatch = null)
     {
-        using var workbook = Open(Find(name));
+        using var workbook = Open(Find(name), ifMatch);
         return workbook.Migrate(actions, Backups, dryRun);
     }
 
@@ -180,7 +180,7 @@ public sealed class Workspace
             if (errors.Full) break;
             try
             {
-                using var workbook = Open(source);
+                using var workbook = workspace.Open(source);
                 var previous = errors.Items.Count;
                 var rows = workbook.Validate(errors);
                 if (errors.Items.Count == previous) tables.Add(new(source.Schema.Name, rows));

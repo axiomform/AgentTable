@@ -112,6 +112,22 @@ public sealed class CompositeTests : TestWorkspace
     }
 
     [Fact]
+    public void RevisionIncludesOnlyRelevantSharedXmlAndFollowsTransitiveDependencies()
+    {
+        var ws = Create();
+        ws.Add("Item", Values);
+        var unrelated = Path.Combine(Root, "Other.enum.xml");
+        File.WriteAllText(unrelated, "<enum name='Other'><value no='0' name='OFF'/></enum>");
+        var revision = ws.Sync("Item", new() { Refresh = true }, true).Revision;
+        Assert.Equal(revision, new Workspace(Root).Sync("Item", new() { Refresh = true }, true).Revision);
+        File.AppendAllText(Rarity, "\n");
+        var files = Snapshot();
+        Error("CONFLICT", () => new Workspace(Root).Sync("Item", new() { Refresh = true }, false, revision));
+        Error("CONFLICT", () => ws.Sync("Item", new() { Refresh = true }, false, revision));
+        Unchanged(files);
+    }
+
+    [Fact]
     public void GenerateImportsSharedTypesOnceAndStagesAllOutputs()
     {
         Create().Add("Item", Values);

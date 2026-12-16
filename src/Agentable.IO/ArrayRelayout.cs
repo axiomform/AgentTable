@@ -59,7 +59,7 @@ public sealed partial class Workbook
         var bytes = SerializeVerified();
         var impact = new MigrationImpact(rows.Count, previous, plan.Order, [], [], 0, 0, 0,
             assembler.DefaultedCells, detailCounts, moved);
-        return new(plan, impact, dryRun ? null : SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory));
+        return new(plan, impact, Revision, Publish(bytes, backupDirectory, dryRun));
 
         void Copy(IXLWorksheet old, int oldRow, string oldPath, IXLWorksheet target, int row, string newPath)
         {

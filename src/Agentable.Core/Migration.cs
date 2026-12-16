@@ -129,7 +129,7 @@ public sealed record MigrationImpact(int RowCount, string[] BeforeOrder, string[
     string[] AddedColumns, string[] DroppedColumns, long NonEmptyValuesRemoved, long ConvertedCells,
     long FilledCells, long DefaultedCells, IReadOnlyDictionary<string, int> DetailRowCounts,
     IReadOnlyDictionary<string, long>? RelocatedElements = null);
-public sealed record MigrationResult(MigrationPlan Plan, MigrationImpact Impact, string? Backup);
+public sealed record MigrationResult(MigrationPlan Plan, MigrationImpact Impact, string Revision, string? Backup);
 
 public sealed record ExtraColumn(string Name, ColumnBinding? Before, ColumnRemoval? Removal)
 {

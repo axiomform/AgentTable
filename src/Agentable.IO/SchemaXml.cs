@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Xml;
 using System.Xml.Linq;
 using Agentable.Core;
@@ -17,6 +18,26 @@ public sealed class SchemaXml
     }
 
     private readonly Dictionary<string, Declaration> shared = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, byte[]> hashes = [];
+
+    public SchemaSnapshot Snapshot(string path, TableSchema table)
+    {
+        Dictionary<string, byte[]> files = new() { [path] = hashes[path] };
+        Include(table.Fields);
+        foreach (var local in table.LocalTypes.OfType<StructSchema>()) Include(local.Fields);
+        return new(files);
+
+        void Include(IReadOnlyList<Field> fields)
+        {
+            foreach (var field in fields)
+            {
+                if (field.ElementType is not NamedType { Shared: true } type) continue;
+                var source = shared[type.Name].Path;
+                if (files.TryAdd(source, hashes[source]) && type is StructSchema structure)
+                    Include(structure.Fields);
+            }
+        }
+    }
 
     public void Register(string path)
     {
@@ -168,11 +189,14 @@ public sealed class SchemaXml
         return (fields, reserved);
     }
 
-    private static T Read<T>(string path, Func<XElement, T> parse)
+    private T Read<T>(string path, Func<XElement, T> parse)
     {
         try
         {
-            using var input = XmlReader.Create(path, new XmlReaderSettings
+            var bytes = File.ReadAllBytes(path);
+            hashes[path] = SHA256.HashData(bytes);
+            using var stream = new MemoryStream(bytes, writable: false);
+            using var input = XmlReader.Create(stream, new XmlReaderSettings
             {
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null
@@ -204,13 +228,16 @@ public sealed class SchemaXml
         return new(Number(node, "no"), Required(node, "name"));
     }
 
-    public static void Create(string path, TableSchema schema)
+    public void Create(string path, TableSchema schema)
     {
         var root = new XElement("table", new XAttribute("name", schema.Name), new XAttribute("index", schema.Index),
             Attr("comment", schema.Comment), schema.LocalTypes.Select(Definition),
             schema.Reserved.Select(Reserve), schema.Fields.Select(Member));
-        using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        using var output = new MemoryStream();
         new XDocument(root).Save(output);
+        var bytes = output.ToArray();
+        SafeFiles.Create(path, bytes);
+        hashes[path] = SHA256.HashData(bytes);
 
         static XElement Definition(NamedType type) => new(type is StructSchema ? "struct" : "enum",
             new XAttribute("name", type.Name), Attr("comment", type.Comment), type.Reserved.Select(Reserve),
