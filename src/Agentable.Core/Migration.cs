@@ -44,6 +44,7 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
             throw Conflict("Specify each migration operation or use --refresh to update the workbook formatting");
 
         var target = table.Fields.ToDictionary(f => f.Name);
+        var reserved = table.Reserved.ToHashSet();
         var map = new Dictionary<string, string>(); // destination -> source
         var converted = new List<string>();
         var dropped = new List<string>();
@@ -58,9 +59,11 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
             if (!target.TryGetValue(to, out var field))
             {
                 dropped.Add(from);
-                if (Bindings.TryGetValue(from, out var old) && table.Fields.Any(f => f.No == old.No))
-                    throw Conflict($"Field number {old.No} for {from} is still in use. Check the --rename mapping");
-                if (old?.IsKey == true) rekey = true;
+                var old = Bindings[from];
+                if (!reserved.Contains(new Reserved(old.No, from)))
+                    throw Conflict($"To drop {from}, reserve its original number {old.No} and name together in XML. " +
+                        "Use --rename to keep the field and its data");
+                if (old.IsKey) rekey = true;
                 continue;
             }
             if (!map.TryAdd(to, from))

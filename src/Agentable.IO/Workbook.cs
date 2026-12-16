@@ -93,11 +93,12 @@ public sealed class Workbook : IDisposable
     private int[] DataRows() => sheet.RowsUsed(XLCellsUsedOptions.Contents)
         .Select(r => r.RowNumber()).Where(n => n > 1).ToArray();
 
-    private static string? CellText(IXLCell cell, ScalarType type)
+    private static string? CellText(IXLCell cell, ScalarType type, ScalarType? target = null)
     {
         if (cell.HasFormula) throw new TableError("FORMULA", "Formulas are not allowed");
         if (cell.Value.IsBlank) return null;
-        if (cell.Value.IsNumber && type is ScalarType.Long or ScalarType.ULong &&
+        if (cell.Value.IsNumber && (type is ScalarType.Long or ScalarType.ULong ||
+            target is ScalarType.Long or ScalarType.ULong) &&
             Math.Abs(cell.GetDouble()) >= 1_000_000_000_000_000d)
             throw new TableError("PRECISION", "Enter integers with more than 15 digits as text using the original value");
         return cell.DataType switch
@@ -158,7 +159,7 @@ public sealed class Workbook : IDisposable
                 {
                     try
                     {
-                        var text = CellText(cell, Layout.Bindings[from].Type);
+                        var text = CellText(cell, Layout.Bindings[from].Type, field.Type);
                         values[i] = AsCell(field, text);
                     }
                     catch (TableError ex)
