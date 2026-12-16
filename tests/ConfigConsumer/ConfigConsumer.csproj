@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+    <Protobuf Include="$(ProtocolDir)/*.proto" ProtoRoot="$(ProtocolDir)" GrpcServices="None"
+              Condition="'$(ProtocolDir)' != ''" />
+  </ItemGroup>
+  <Target Name="CheckProtocolInput" BeforeTargets="PrepareForBuild" Condition="'$(ProtocolDir)' == ''">
+    <Error Text="Run scripts/verify.ps1 to generate the consumer's test inputs." />
+  </Target>
+</Project>
