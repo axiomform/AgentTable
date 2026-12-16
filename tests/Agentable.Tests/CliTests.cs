@@ -145,8 +145,8 @@ public sealed class CliTests : CliWorkspace
         string proto = Path.Combine(Root, "SDK with space");
         string data = Path.Combine(Root, "Café data");
         Invoke(0, "generate", "--proto-out", proto, "--json-out", data);
-        Assert.EndsWith("Item.proto", Assert.Single(Directory.GetFiles(proto)));
-        Assert.Contains("\"sellPrice\": \"999\"", File.ReadAllText(Assert.Single(Directory.GetFiles(data))));
+        Assert.EndsWith("Item.proto", Assert.Single(Directory.GetFiles(proto, "*.proto")));
+        Assert.Contains("\"sellPrice\": \"999\"", File.ReadAllText(Path.Combine(data, "Item.json")));
         Invoke(0, "row", "delete", "Item", "--key", "12");
         Assert.Equal("ROW_NOT_FOUND", Invoke(3, "row", "get", "Item", "--key", "12").GetProperty("code").GetString());
     }

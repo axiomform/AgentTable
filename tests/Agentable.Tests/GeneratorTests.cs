@@ -2,7 +2,7 @@ using System.Text.Json;
 using Agentable.Application;
 using Agentable.Core;
 using Agentable.Generator;
-using Game.Config;
+using Config;
 using Google.Protobuf;
 
 namespace Agentable.Tests;
@@ -22,7 +22,7 @@ public sealed class GeneratorTests : TestWorkspace
         var ws = new Workspace(Root);
         ws.CreateWorkbook("Item");
         var dir = Path.Combine(Root, "out");
-        Error("PROTO_NAME", () => ConfigGenerator.Generate(ws.LoadAll(), dir, dir));
+        Error("PROTO_NAME", () => ConfigGenerator.Generate(ws.LoadExports(dir, dir)));
         Assert.False(Directory.Exists(dir));
     }
 
@@ -56,9 +56,9 @@ public sealed class GeneratorTests : TestWorkspace
         var proto = Path.Combine(Root, "sdk", "proto");
         var json = Path.Combine(Root, "data");
         var inputs = Directory.GetFiles(Root).ToDictionary(f => f, File.ReadAllBytes);
-        var result = Assert.Single(ConfigGenerator.Generate(ws.LoadAll(), proto, json));
-        Assert.Equal(result.Proto, Assert.Single(Directory.GetFiles(proto)));
-        Assert.Equal(result.Json, Assert.Single(Directory.GetFiles(json)));
+        var result = Assert.Single(ConfigGenerator.Generate(ws.LoadExports(proto, json)));
+        Assert.Equal([Path.Combine(proto, ".agentable-manifest.json"), result.Proto], Directory.GetFiles(proto).Order(StringComparer.Ordinal));
+        Assert.Equal([Path.Combine(json, ".agentable-manifest.json"), result.Json], Directory.GetFiles(json).Order(StringComparer.Ordinal));
         var expected = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "Example.proto"));
         Assert.Equal(expected.ReplaceLineEndings("\n"), File.ReadAllText(result.Proto));
 
@@ -75,7 +75,7 @@ public sealed class GeneratorTests : TestWorkspace
         Assert.True(row.HasActive && row.HasTitle);
         Assert.False(row.Active);
         Assert.Equal("", row.Title);
-        ConfigGenerator.Generate(ws.LoadAll(), proto, json);
+        ConfigGenerator.Generate(ws.LoadExports(proto, json));
         Assert.Equal(text, File.ReadAllText(result.Json));
         Assert.All(inputs, x => Assert.Equal(x.Value, File.ReadAllBytes(x.Key)));
     }
@@ -85,16 +85,16 @@ public sealed class GeneratorTests : TestWorkspace
     {
         var ws = Seed();
         var dir = Path.Combine(Root, "out");
-        var item = Assert.Single(ConfigGenerator.Generate(ws.LoadAll(), dir, dir));
+        var item = Assert.Single(ConfigGenerator.Generate(ws.LoadExports(dir, dir)));
         Assert.Contains("Café voucher", File.ReadAllText(item.Json));
         Assert.Contains("\"canSell\": false", File.ReadAllText(item.Json));
         Assert.DoesNotContain("// \n", File.ReadAllText(item.Proto));
         ws.Delete("Item", "1");
-        ConfigGenerator.Generate(ws.LoadAll(), dir, dir);
+        ConfigGenerator.Generate(ws.LoadExports(dir, dir));
         Assert.Contains("\"rows\": []", File.ReadAllText(item.Json));
         File.WriteAllText(item.Proto, "original");
         var other = Directory.CreateDirectory(Path.Combine(Root, "other", "Item.json"));
-        Error("OUTPUT", () => ConfigGenerator.Generate(ws.LoadAll(), dir, other.Parent!.FullName));
+        Error("OUTPUT", () => ConfigGenerator.Generate(ws.LoadExports(dir, other.Parent!.FullName)));
         Assert.Equal("original", File.ReadAllText(item.Proto));
         Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
     }

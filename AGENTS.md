@@ -1,6 +1,6 @@
 # Agentable development guidelines
 
-Agentable is a .NET 10 tool for configuration tables. Read [docs/v1.md](docs/v1.md) first. The workspace directory and the CLI process's current directory are independent.
+Agentable is a .NET 10 tool for configuration tables. Read [docs/v1.md](docs/v1.md) first. See [V2](docs/v2.md) for structured types and [V3](docs/v3.md) for workspace settings and export targets. The workspace directory and the CLI process's current directory are independent.
 
 Before editing a file, read the applicable `AGENTS.md` files from the repository root through its directory. For changes across modules, check each affected path. Local instructions cover [workbook IO](src/Agentable.IO/AGENTS.md), [generation](src/Agentable.Generator/AGENTS.md) and [tests](tests/AGENTS.md).
 
@@ -16,8 +16,8 @@ Before editing a file, read the applicable `AGENTS.md` files from the repository
 
 | Module | Responsibility |
 |---|---|
-| Core | Domain types, scalar and schema rules, layout comparisons and migration plans |
-| IO | XML and XLSX handling, workbook verification, backups and safe source file replacement |
+| Core | Domain types, scalar and schema rules, target projection, layout comparisons and migration plans |
+| IO | YAML, XML and XLSX handling, workbook verification, backups and safe source file replacement |
 | Application | Workspace discovery, table access and coordination of operations |
 | Generator | Protocol rendering, ProtoJSON serialization, output staging and publication |
 | CLI | Argument parsing, command dispatch, diagnostics and result presentation |
@@ -28,6 +28,7 @@ Manage dependency versions centrally in [Directory.Packages.props](Directory.Pac
 
 - Do not maintain backward compatibility. When syntax changes, remove obsolete syntax and aliases. Do not add or retain code that supports or detects them.
 - XML is the sole source of schema definitions. Each table pairs `Name.table.xml` with `Name.xlsx` in the same directory. Discover tables recursively within the workspace. Do not add a manual registry.
+- The optional root `agentable.yaml` declares the global package and target directories. Resolve YAML paths from the workspace and CLI paths from the process directory. Apply XML target visibility to exports only. Validate the full source before generating any target.
 - The `Data` worksheet contains only field names and scalar values. Preserve source row and column locations. Never guess column names or mappings, evaluate cell formulas, or silently convert or discard data. Only remove rows or columns through an explicit `row delete` or `--drop` operation.
 - Preserve field numbers across schema changes. Reserve a deleted field's number and name together. Specify each migration operation explicitly and preview the migration before applying it.
 - Check for conflicts and save a backup when replacing a workbook. Validation and generation must leave source files unchanged. Keep repository instructions out of configuration workspaces, including `examples/GameConfig`. The CLI must leave workspace owners' instructions untouched.

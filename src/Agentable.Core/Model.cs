@@ -72,7 +72,8 @@ public sealed record EnumSchema(string Name, IReadOnlyList<EnumValue> Values, IR
 public sealed record Field(int No, string Name, FieldType Type, string? Comment = null,
     string? Default = null, string? Min = null, string? Max = null,
     int? MinLength = null, int? MaxLength = null, bool Unique = false,
-    int? MinItems = null, int? MaxItems = null, ArrayLayout? Layout = null)
+    int? MinItems = null, int? MaxItems = null, ArrayLayout? Layout = null,
+    IReadOnlyList<string>? Targets = null)
 {
     public string TypeName => Type.Name;
     public FieldType ElementType => Type is ArrayFieldType array ? array.Element : Type;
@@ -96,6 +97,7 @@ public sealed class TableSchema
     public IReadOnlyList<Reserved> Reserved { get; }
     public IReadOnlyList<NamedType> LocalTypes { get; }
     public string? Comment { get; }
+    public IReadOnlyList<string>? Targets { get; }
     public Field Key => GetField(Index);
     public WorkbookLayout Layout { get; }
     public IReadOnlyDictionary<string, DetailSchema> Details { get; }
@@ -106,9 +108,10 @@ public sealed class TableSchema
         ?? throw new TableError("UNKNOWN_FIELD", $"Table {Name} has no field named {name}", field: name);
 
     public TableSchema(string name, string index, IReadOnlyList<Field> fields, IReadOnlyList<Reserved> reserved,
-        IReadOnlyList<NamedType> localTypes, string? comment = null)
+        IReadOnlyList<NamedType> localTypes, string? comment = null, IReadOnlyList<string>? targets = null)
     {
         (Name, Index, Fields, Reserved, LocalTypes, Comment) = (name, index, fields, reserved, localTypes, comment);
+        Targets = targets;
         Names.CheckTable(Name);
         ValidateFields(Fields, Reserved, true);
         if (!Field.IsKeyType(Key.Scalar) || Key.Default != null)

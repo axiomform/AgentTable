@@ -4,9 +4,9 @@ using Agentable.Core;
 
 namespace Agentable.Generator;
 
-public static class ProtoJson
+internal static class ProtoJson
 {
-    public static void Write(Stream stream, TableData table)
+    internal static void Write(Stream stream, ExportSchema schema, IReadOnlyList<DataRow> rows)
     {
         using var json = new Utf8JsonWriter(stream, new JsonWriterOptions
         {
@@ -16,8 +16,8 @@ public static class ProtoJson
         });
         json.WriteStartObject();
         json.WriteStartArray("rows");
-        foreach (var row in table.Rows)
-            WriteObject(json, table.Schema.Fields, row.Values);
+        foreach (var row in rows)
+            WriteObject(json, schema.Fields, row.Values);
         json.WriteEndArray();
         json.WriteEndObject();
         json.Flush();

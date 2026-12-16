@@ -15,4 +15,5 @@
   <field no="6" name="tiers" type="Rarity[]" maxItems="2" />
   <field no="7" name="drops" type="ItemStack[]" layout="sheet" />
   <field no="8" name="tags" type="string[]" layout="sheet" />
+  <field no="9" name="icon" type="string" default="stage_icon" target="client" />
 </table>

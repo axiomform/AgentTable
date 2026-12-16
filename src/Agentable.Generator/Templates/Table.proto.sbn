@@ -1,12 +1,10 @@
 syntax = "proto3";
 
-package config;
+package {{ package }};
 
 {{ for dependency in imports }}import "{{ dependency }}.proto";
 {{ end }}{{ if imports.size > 0 }}
-{{ end }}option csharp_namespace = "Game.Config";
-
-{{ if table }}{{ if comment }}// {{ comment }}
+{{ end }}{{ if table }}{{ if comment }}// {{ comment }}
 {{ end }}message {{ name }}Row {
 {{ end }}{{ for definition in definitions }}{{ pad = definition.indent }}{{ if definition.comment }}{{ pad }}// {{ definition.comment }}
 {{ end }}{{ pad }}{{ definition.kind }} {{ definition.name }} {

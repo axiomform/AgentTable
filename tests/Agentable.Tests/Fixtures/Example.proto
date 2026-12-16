@@ -2,8 +2,6 @@ syntax = "proto3";
 
 package config;
 
-option csharp_namespace = "Game.Config";
-
 // Example
 message ExampleRow {
   reserved 9;

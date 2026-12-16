@@ -20,8 +20,12 @@ try {
     Copy-Item -LiteralPath 'examples/GameConfig' -Destination (Join-Path $run.FullName 'Game Config') -Recurse
     Set-Location -LiteralPath $run.CreateSubdirectory('runner').FullName
     $work = '../Game Config'
-    $proto = '../client/Protocol'
-    $json = '../server/Live Data'
+    Copy-Item -LiteralPath (Join-Path $root 'tests/ConfigConsumer/agentable.yaml') -Destination $work
+    $settings = & $cli -w $work --json workspace show | ConvertFrom-Json
+    if ($settings.data.package -cne 'game.config' -or
+        $settings.data.targets.server.jsonOut -ne (Join-Path $run.FullName 'server/Live Data')) {
+        throw 'Expected YAML paths relative to the workspace.'
+    }
     Copy-Item -LiteralPath (Join-Path $root 'tests/ConfigConsumer/Schemas') -Destination "$work/Stages" -Recurse
     & $cli -w $work schema create Monster --dir Encounters --field id:int --field level:uint `
         --field skill_id:int --field reward:ItemStack --field total_exp:ulong
@@ -54,21 +58,27 @@ try {
     if (!$validation.success -or $validation.data.Count -ne 5) { throw 'Expected five validated tables.' }
     $stage = & $cli -w $work --json validate --table Stage | ConvertFrom-Json
     if ($stage.data.Count -ne 1 -or $stage.data[0].table -cne 'Stage') { throw 'Expected only Stage.' }
-    & $cli -w $work generate --proto-out $proto --json-out $json
+    & $cli -w $work generate --target client --proto-out preview/protocol --json-out preview/data
+    if (!(Test-Path -LiteralPath 'preview/protocol/Item.proto') -or !(Test-Path -LiteralPath 'preview/data/Item.json')) {
+        throw 'Expected CLI paths relative to the runner.'
+    }
+    $outputs = & $cli -w $work --json generate --all-targets | ConvertFrom-Json
+    if ($outputs.data.Count -ne 10) { throw 'Expected five tables for each target.' }
     $after = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
     if (Compare-Object $before $after -Property Path,Hash) { throw 'Validation or generation changed the workspace.' }
     if (Test-Path -LiteralPath "$work/AGENTS.md") { throw 'Unexpected workspace instructions.' }
-    $items = Get-Content -LiteralPath "$json/Item.json" -Raw | ConvertFrom-Json
-    if ($items.rows[0].sellPrice -isnot [string] -or $items.rows[0].sellPrice -cne '10') {
-        throw 'Expected a decimal string for the 64-bit price.'
-    }
-
-    # Only the independent test consumer compiles the actual generated protocols.
+    # Compile each protocol set independently because both targets share the same package.
     $consumer = Join-Path $root 'tests/ConfigConsumer/ConfigConsumer.csproj'
-    $protocolDir = (Resolve-Path -LiteralPath $proto).Path
-    $dataDir = (Resolve-Path -LiteralPath $json).Path
-    $build = Join-Path $run.FullName 'build'
-    dotnet run --project $consumer -c Release --artifacts-path $build "-p:ProtocolDir=$protocolDir" -- $dataDir
+    foreach ($target in 'client', 'server') {
+        $protocolDir = $settings.data.targets.$target.protoOut
+        $dataDir = $settings.data.targets.$target.jsonOut
+        $items = Get-Content -LiteralPath (Join-Path $dataDir 'Item.json') -Raw | ConvertFrom-Json
+        if ($items.rows[0].sellPrice -isnot [string] -or $items.rows[0].sellPrice -cne '10') {
+            throw 'Expected a decimal string for the 64-bit price.'
+        }
+        $build = Join-Path $run.FullName "build/$target"
+        dotnet run --project $consumer -c Release --artifacts-path $build "-p:ProtocolDir=$protocolDir" -- $dataDir $target
+    }
 }
 finally {
     Pop-Location

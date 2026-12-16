@@ -4,7 +4,7 @@ using Scriban;
 
 namespace Agentable.Generator;
 
-public static class ProtoSchema
+internal static class ProtoSchema
 {
     private static readonly Template SchemaTemplate = LoadTemplate();
 
@@ -23,10 +23,10 @@ public static class ProtoSchema
         fields.Select(f => f.ElementType).OfType<NamedType>().Where(t => t.Shared)
             .DistinctBy(t => t.Name).OrderBy(t => t.Name, StringComparer.Ordinal);
 
-    private static IEnumerable<NamedType> Imports(TableSchema schema) =>
+    private static IEnumerable<NamedType> Imports(ExportSchema schema) =>
         Imports(schema.Fields.Concat(schema.LocalTypes.OfType<StructSchema>().SelectMany(t => t.Fields)));
 
-    internal static IEnumerable<NamedType> Dependencies(TableSchema schema)
+    internal static IEnumerable<NamedType> Dependencies(ExportSchema schema)
     {
         HashSet<string> seen = [];
         Queue<NamedType> pending = new(Imports(schema));
@@ -39,18 +39,18 @@ public static class ProtoSchema
         }
     }
 
-    public static string Render(TableSchema schema) => Render(new
+    internal static string Render(ExportSchema schema, string package) => Render(new
     {
-        table = true, name = schema.Name, comment = Comment(schema.Comment),
+        package, table = true, name = schema.Name, comment = Comment(schema.Comment),
         imports = Imports(schema).Select(t => t.Name).ToArray(),
         definitions = schema.LocalTypes.Select(Definition).ToArray(),
         reserved = schema.Reserved,
         fields = schema.Fields.Select(Member).ToArray()
     });
 
-    internal static string Render(NamedType type) => Render(new
+    internal static string Render(NamedType type, string package) => Render(new
     {
-        table = false,
+        package, table = false,
         imports = type is StructSchema s ? Imports(s.Fields).Select(t => t.Name).ToArray() : [],
         definitions = new[] { Definition(type) }
     });
@@ -62,13 +62,12 @@ public static class ProtoSchema
         JsonNamingPolicy.SnakeCaseUpper.ConvertName(type.Name) + "_" + name;
 
     // Enum constants share the surrounding message or package scope in proto3.
-    internal static void CheckSymbols(IReadOnlyList<TableData> tables)
+    internal static void CheckSymbols(IEnumerable<ExportSchema> schemas)
     {
         HashSet<string> package = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, NamedType> shared = new(StringComparer.OrdinalIgnoreCase);
-        foreach (var table in tables)
+        foreach (var schema in schemas)
         {
-            var schema = table.Schema;
             Add(package, schema.Name + "Row");
             Add(package, schema.Name + "Table");
             Add(package, schema.Name + "Reflection");

@@ -3,4 +3,5 @@
   <field no="2" name="count" type="int" min="1" default="1" />
   <field no="3" name="rarity" type="Rarity" default="UNSPECIFIED" />
   <reserved no="4" name="old_count" />
+  <field no="5" name="weight" type="int" default="20" target="server" />
 </struct>

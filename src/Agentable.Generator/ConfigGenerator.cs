@@ -2,57 +2,64 @@ using Agentable.Core;
 
 namespace Agentable.Generator;
 
-public sealed record GeneratedTable(string Table, string Proto, string Json, int Rows, string[] SharedProtocols);
+public sealed record GeneratedTable(string Table, string Proto, string Json, int Rows,
+    string[] SharedProtocols, string? Target);
 
 public static class ConfigGenerator
 {
-    public static IReadOnlyList<GeneratedTable> Generate(IReadOnlyList<TableData> tables,
-        string protoOut, string jsonOut)
+    public static IReadOnlyList<GeneratedTable> Generate(ExportBatch batch)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(protoOut);
-        ArgumentException.ThrowIfNullOrWhiteSpace(jsonOut);
-        ProtoSchema.CheckSymbols(tables);
-        var protoDir = Directory.CreateDirectory(protoOut).FullName;
-        var jsonDir = Directory.CreateDirectory(jsonOut).FullName;
+        WorkspaceSettings.CheckPackage(batch.Package);
         List<GeneratedTable> results = [];
-        List<(string Temp, string Target)> pending = [];
-        HashSet<string> shared = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, OutputDirectory> directories = new(StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (var table in tables)
+            foreach (var export in batch.Targets)
             {
-                var name = table.Schema.Name;
-                Names.CheckTable(name);
-                var proto = Path.Combine(protoDir, name + ".proto");
-                var json = Path.Combine(jsonDir, name + ".json");
-                List<string> dependencies = [];
-                foreach (var type in ProtoSchema.Dependencies(table.Schema))
+                List<(ExportSchema Schema, IReadOnlyList<DataRow> Rows)> visible = [];
+                foreach (var table in batch.Tables)
+                    if (export.Projection.Project(table.Schema) is { } schema) visible.Add((schema, table.Rows));
+                ProtoSchema.CheckSymbols(visible.Select(t => t.Schema));
+
+                var proto = Destination(export.Output.ProtoOut, export.Name);
+                var json = Destination(export.Output.JsonOut, export.Name);
+                HashSet<string> shared = new(StringComparer.OrdinalIgnoreCase);
+                foreach (var (schema, rows) in visible)
                 {
-                    Names.CheckTable(type.Name);
-                    var target = Path.Combine(protoDir, type.Name + ".proto");
-                    dependencies.Add(target);
-                    if (shared.Add(type.Name)) File.WriteAllText(Stage(target), ProtoSchema.Render(type));
+                    var name = schema.Name;
+                    Names.CheckTable(name);
+                    List<string> dependencies = [];
+                    foreach (var type in ProtoSchema.Dependencies(schema))
+                    {
+                        Names.CheckTable(type.Name);
+                        var file = type.Name + ".proto";
+                        dependencies.Add(Path.Combine(proto.DirectoryPath, file));
+                        if (shared.Add(type.Name)) proto.StageProtocol(file, ProtoSchema.Render(type, batch.Package));
+                    }
+                    var protocol = proto.StageProtocol(name + ".proto", ProtoSchema.Render(schema, batch.Package));
+                    var data = json.Stage(name + ".json", stream => ProtoJson.Write(stream, schema, rows));
+                    results.Add(new(name, protocol, data, rows.Count, dependencies.ToArray(), export.Name));
                 }
-                File.WriteAllText(Stage(proto), ProtoSchema.Render(table.Schema));
-                using (var stream = File.Create(Stage(json))) ProtoJson.Write(stream, table);
-                results.Add(new(name, proto, json, table.Rows.Count, dependencies.ToArray()));
             }
-            // Stage both outputs for the entire catalog before replacing individual files.
-            foreach (var (temp, target) in pending)
-                File.Move(temp, target, overwrite: true);
+
+            // Preflight every directory, including empty projections, before publishing any target.
+            foreach (var directory in directories.Values) directory.Prepare();
+            foreach (var directory in directories.Values) directory.Publish();
             return results;
         }
         finally
         {
-            foreach (var (temp, _) in pending) File.Delete(temp);
+            foreach (var directory in directories.Values) directory.Dispose();
         }
 
-        string Stage(string target)
+        OutputDirectory Destination(string path, string? target)
         {
-            if (Directory.Exists(target)) throw new TableError("OUTPUT", "The output file path points to a directory", target);
-            var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            pending.Add((temp, target));
-            return temp;
+            path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            if (!directories.TryGetValue(path, out var directory))
+                directories.Add(path, directory = new OutputDirectory(path, target));
+            if (directory.Target != target)
+                throw new TableError("OUTPUT", "Different targets cannot share an output directory", path);
+            return directory;
         }
     }
 }

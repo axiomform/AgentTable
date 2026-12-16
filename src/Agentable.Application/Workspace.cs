@@ -17,6 +17,8 @@ public sealed class Workspace
 {
     private readonly Dictionary<string, TableSource> sources = new(StringComparer.OrdinalIgnoreCase);
     private readonly SchemaXml schemas;
+    private readonly Dictionary<string, ExportTarget> exports;
+    public WorkspaceSettings Settings { get; }
     public IReadOnlyList<NamedType> SharedTypes => schemas.SharedNames.Select(schemas.ResolveShared).ToArray();
     private readonly string root;
     private string Backups => Path.Combine(root, ".agentable", "backups");
@@ -26,11 +28,12 @@ public sealed class Workspace
     private Workspace(string directory, ValidationErrors? errors, string? selected = null)
     {
         root = Path.GetFullPath(directory);
-        if (!Directory.Exists(root)) throw new TableError("WORKSPACE", "Workspace directory does not exist", root);
+        Settings = ReadSettings(root);
+        exports = Settings.Targets.ToDictionary(p => p.Key, p => new ExportTarget(new(p.Key), p.Value));
         var files = Discover(root).Order(StringComparer.Ordinal).ToArray();
         var reported = new HashSet<string>(StringComparer.Ordinal);
         var types = files.Where(f => !IsTable(f));
-        schemas = new SchemaXml(selected == null ? null : types);
+        schemas = new SchemaXml(selected == null ? null : types, exports.Keys);
         if (selected == null)
         {
             foreach (var file in types)
@@ -46,6 +49,7 @@ public sealed class Workspace
             {
                 var schema = schemas.Load(file);
                 CheckTypeConflicts(schema.Name, file);
+                CheckExports(schema, file);
                 var xlsx = Path.Combine(Path.GetDirectoryName(file)!, schema.Name + ".xlsx");
                 if (!sources.TryAdd(schema.Name, new(schema, file, xlsx)))
                     throw new TableError("DUPLICATE_TABLE", $"Table {schema.Name} is already defined in {sources[schema.Name].Xml}", file);
@@ -62,6 +66,54 @@ public sealed class Workspace
                 if (reported.Add(error.File ?? file)) errors.Add(error);
             }
         }
+    }
+
+    public static WorkspaceSettings ReadSettings(string directory)
+    {
+        var path = Path.GetFullPath(directory);
+        if (!Directory.Exists(path)) throw new TableError("WORKSPACE", "Workspace directory does not exist", path);
+        return WorkspaceYaml.Load(path);
+    }
+
+    private void CheckExports(TableSchema schema, string? file)
+    {
+        try
+        {
+            foreach (var export in exports.Values) export.Projection.Project(schema);
+        }
+        catch (TableError ex)
+        {
+            throw new TableError(ex.Code, ex.Message, file, ex.Location, ex.Field);
+        }
+    }
+
+    public ExportBatch LoadExports(string? protoOut = null, string? jsonOut = null, string? target = null, bool all = false)
+    {
+        var selection = SelectExports(target, all, protoOut, jsonOut);
+        return new(Settings.Package, LoadAll(), selection);
+    }
+
+    private IReadOnlyList<ExportTarget> SelectExports(string? name, bool all, string? protoOut, string? jsonOut)
+    {
+        if (all)
+        {
+            if (name != null || protoOut != null || jsonOut != null || exports.Count == 0)
+                throw new TableError("SELECTION", "--all-targets requires configured targets and no other generation options");
+            return exports.Values.ToArray();
+        }
+        ExportTarget? selected = null;
+        if (name != null && !exports.TryGetValue(name, out selected))
+            throw new TableError("TARGET", $"Unknown export target '{name}'");
+        if (name == null && exports.Count > 0)
+            throw new TableError("SELECTION", "Choose --target <name> or --all-targets");
+        if (protoOut == null && jsonOut == null && selected != null) return [selected];
+        if (protoOut == null || jsonOut == null)
+            throw new TableError("ARGUMENT", "Supply --proto-out and --json-out together");
+        var cwd = Directory.GetCurrentDirectory();
+        var paths = new OutputDirectories(OutputDirectories.Resolve(protoOut, cwd), OutputDirectories.Resolve(jsonOut, cwd));
+        if (selected == null) return [new(new(null), paths)];
+        Settings.CheckDirectories(name!, paths);
+        return [selected with { Output = paths }];
     }
 
     private void CheckTypeConflicts(string name, string? file)
@@ -114,6 +166,7 @@ public sealed class Workspace
             throw new TableError("FIELD", $"Expected name:type, name:type[]:maxItems or name:type[]:sheet, got '{spec}'");
         }).ToArray();
         var schema = new TableSchema(name, index, fields, [], []);
+        CheckExports(schema, null);
         var folder = root;
         if (Path.IsPathRooted(dir)) throw new TableError("DIRECTORY", "--dir must be a relative path within the workspace");
         foreach (var part in dir.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
@@ -183,7 +236,9 @@ public sealed class Workspace
     public static ValidationReport Validate(string directory, int maxErrors = 1, string? table = null)
     {
         var errors = new ValidationErrors(maxErrors);
-        var workspace = new Workspace(directory, errors, table);
+        Workspace workspace;
+        try { workspace = new Workspace(directory, errors, table); }
+        catch (TableError ex) { return new([], [ex]); }
         if (workspace.sources.Count == 0 && errors.Items.Count == 0)
             errors.Add(table == null ? workspace.Empty() :
                 new TableError("TABLE_NOT_FOUND", $"Table {table} was not found", workspace.root));

@@ -1,7 +1,8 @@
 using Game.Config;
 using Google.Protobuf;
 
-if (args.Length != 1) throw new ArgumentException("Expected a ProtoJSON directory.");
+if (args.Length != 2 || args[1] is not ("client" or "server"))
+    throw new ArgumentException("Expected a ProtoJSON directory and target.");
 
 T Load<T>(string table) where T : IMessage<T>, new()
 {
@@ -40,4 +41,12 @@ if (!cost.Equals(monster.Reward) || !cost.HasCount || cost.Count != 1 || !cost.H
     !stage.Drops.SequenceEqual(stage.Rewards) || !stage.Tags.SequenceEqual(["first", "last"]))
     throw new InvalidDataException("The consumer read unexpected structured values or enum presence.");
 
-Console.WriteLine("Verified five tables, nine rows, shared types, enum presence and ProtoJSON round trips.");
+var icon = StageRow.Descriptor.FindFieldByNumber(9);
+var weight = ItemStack.Descriptor.FindFieldByNumber(5);
+if (StageRow.Descriptor.FullName != "game.config.StageRow" ||
+    (args[1] == "client"
+        ? weight != null || !Equals(icon?.Accessor.GetValue(stage), "stage_icon")
+        : icon != null || !Equals(weight?.Accessor.GetValue(stage.Drops[0]), 20)))
+    throw new InvalidDataException($"Unexpected protocol or data for {args[1]}.");
+
+Console.WriteLine($"Verified {args[1]} fields, five tables, nine rows, shared types, enum presence and ProtoJSON round trips.");

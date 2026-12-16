@@ -57,10 +57,16 @@ public sealed partial class CliApp
         RegisterWorkbooks();
         RegisterRows();
         RegisterValidation();
-        var proto = Required("--proto-out", "Output directory for .proto files");
-        var data = Required("--json-out", "Output directory for ProtoJSON files");
-        Bind(root, new("generate", "Validate all tables and generate .proto and ProtoJSON files") { proto, data }, (ws, p) =>
-            ConfigGenerator.Generate(ws.LoadAll(), p.GetValue(proto)!, p.GetValue(data)!));
+        var info = new Command("show", "Show the effective package and absolute target directories");
+        info.SetAction(p => Print(p, Workspace.ReadSettings(p.GetValue(workspace)!)));
+        root.Add(new Command("workspace", "Inspect workspace configuration") { info });
+        var proto = new Option<string>("--proto-out") { Description = "Protocol directory (use with --json-out)" };
+        var data = new Option<string>("--json-out") { Description = "ProtoJSON directory (use with --proto-out)" };
+        var target = new Option<string>("--target") { Description = "Export one target declared in agentable.yaml" };
+        var all = new Option<bool>("--all-targets") { Description = "Export every configured target to its own directories" };
+        Bind(root, new("generate", "Validate all tables and generate .proto and ProtoJSON files")
+            { target, all, proto, data }, (ws, p) => ConfigGenerator.Generate(
+                ws.LoadExports(p.GetValue(proto), p.GetValue(data), p.GetValue(target), p.GetValue(all))));
     }
 
     public static int Run(string[] args, TextWriter output, TextWriter error, TextReader? input = null)
@@ -88,7 +94,7 @@ public sealed partial class CliApp
                 output.WriteLine(example);
             return exitCode;
         }
-        catch (TableError ex) { return Fail(3, ex); }
+        catch (TableError ex) { return Fail(ex.Code == "ARGUMENT" ? 2 : 3, ex); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             return Fail(4, new("IO", ex.Message));
@@ -201,7 +207,7 @@ public sealed partial class CliApp
             ws.CreateSchema(p.GetValue(name)!, p.GetValue(dir) ?? ".", p.GetValue(index) ?? "id",
                 p.GetValue(field) ?? []).Xml);
         Bind(group, new("list", "List discovered tables"), (ws, _) =>
-            ws.Tables.Select(t => new { t.Schema.Name, t.Schema.Index, t.Xml, t.Xlsx, exists = File.Exists(t.Xlsx) }));
+            ws.Tables.Select(t => new { t.Schema.Name, t.Schema.Index, t.Schema.Targets, t.Xml, t.Xlsx, exists = File.Exists(t.Xlsx) }));
         Bind(group, new("show", "Show fields and constraints") { name }, (ws, p) =>
         {
             var schema = ws.Find(p.GetValue(name)!).Schema;
@@ -209,6 +215,7 @@ public sealed partial class CliApp
             {
                 schema.Name,
                 schema.Index,
+                schema.Targets,
                 schema.Comment,
                 schema.Reserved,
                 fields = schema.Fields.Select(DescribeField),
@@ -228,7 +235,7 @@ public sealed partial class CliApp
     private static object DescribeField(Field f) => new
     {
         f.No, f.Name, type = f.TypeName, f.JsonName, f.Comment, f.Default, f.Min, f.Max,
-        f.MinLength, f.MaxLength, f.Unique, f.MinItems, f.MaxItems,
+        f.MinLength, f.MaxLength, f.Unique, f.MinItems, f.MaxItems, f.Targets,
         layout = f.Type is ArrayFieldType ? (f.Layout ?? ArrayLayout.Columns).ToString().ToLowerInvariant() : null
     };
 

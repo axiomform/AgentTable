@@ -137,10 +137,11 @@ public sealed class CompositeTests : TestWorkspace
         var ws = new Workspace(Root);
         var inputs = Snapshot();
         var output = Path.Combine(Root, "Generated");
-        var results = ConfigGenerator.Generate(ws.LoadAll(), output, output);
+        var results = ConfigGenerator.Generate(ws.LoadExports(output, output));
         Assert.Equal(2, results.Count);
         Assert.Equal(4, Directory.GetFiles(output, "*.proto").Length);
-        Assert.Equal(2, Directory.GetFiles(output, "*.json").Length);
+        Assert.Equal([".agentable-manifest.json", "Item.json", "Stage.json"],
+            Directory.GetFiles(output, "*.json").Select(Path.GetFileName).Order(StringComparer.Ordinal));
         string Read(string file) => File.ReadAllText(Path.Combine(output, file));
         var item = Read("Item.proto");
         Assert.Contains("import \"ItemStack.proto\";", item);
@@ -165,7 +166,7 @@ public sealed class CompositeTests : TestWorkspace
         File.WriteAllText(file, "original");
         var blocked = Path.Combine(Root, "other");
         Directory.CreateDirectory(Path.Combine(blocked, "Stage.json"));
-        Error("OUTPUT", () => ConfigGenerator.Generate(ws.LoadAll(), output, blocked));
+        Error("OUTPUT", () => ConfigGenerator.Generate(ws.LoadExports(output, blocked)));
         Assert.Equal("original", File.ReadAllText(file));
         Assert.Empty(Directory.GetFiles(Root, "*.tmp", SearchOption.AllDirectories));
     }
@@ -235,7 +236,9 @@ public sealed class CompositeTests : TestWorkspace
     {
         var ws = Create();
         ws.Add("Item", Values);
-        var protocol = ProtoSchema.Render(ws.Find("Item").Schema);
+        var output = Path.Combine(Root, "Generated");
+        string Protocol() => File.ReadAllText(Assert.Single(ConfigGenerator.Generate(ws.LoadExports(output, output))).Proto);
+        var protocol = Protocol();
         ws = Replace("name=\"rewards\" type=\"ItemStack[]\" maxItems=\"2\"",
             "name=\"rewards\" type=\"ItemStack[]\" maxItems=\"1\"");
         var before = Snapshot();
@@ -255,14 +258,14 @@ public sealed class CompositeTests : TestWorkspace
         Assert.Equal(JsonSerializer.Serialize(impact), JsonSerializer.Serialize(applied.Impact));
         Assert.Equal(before[Xlsx], File.ReadAllBytes(applied.Backup!));
         Assert.Single(Assert.IsType<object[]>(ws.Get("Item", "7").Values["rewards"]));
-        Assert.Equal(protocol, ProtoSchema.Render(ws.Find("Item").Schema));
+        Assert.Equal(protocol, Protocol());
         ws = Replace("maxItems=\"1\"", "maxItems=\"3\"");
         var grow = new Migration { Add = ["rewards"], Reorder = true };
         Assert.Equal(6, ws.Sync("Item", grow, true).Impact.AddedColumns.Length);
         ws.Sync("Item", grow, false);
         Assert.False(ws.Diff("Item").NeedsSync);
         Assert.Single(Assert.IsType<object[]>(ws.Get("Item", "7").Values["rewards"]));
-        Assert.Equal(protocol, ProtoSchema.Render(ws.Find("Item").Schema));
+        Assert.Equal(protocol, Protocol());
     }
 
     [Fact]

@@ -1,11 +1,11 @@
 ---
 name: agentable
-description: Use the Agentable CLI to inspect, validate, edit, repair or migrate XML and XLSX configuration tables and generate their proto3 and ProtoJSON outputs. Use for Agentable workspaces identified by paired Name.table.xml and Name.xlsx files or an explicit Agentable request.
+description: Use the Agentable CLI to inspect, validate, edit, repair or migrate XML and XLSX configuration tables, configure agentable.yaml and generate target-specific proto3 and ProtoJSON outputs. Use for Agentable workspaces with paired Name.table.xml and Name.xlsx files or an explicit Agentable request.
 ---
 
 # Agentable
 
-Identify the user's workspace and preserve its instructions. Keep this skill outside configuration directories. Resolve `-w`, input files and generation paths against the process working directory. Use `--json`, check the exit code and inspect `success` and `diagnostics`. Help and version are plain text. If working from the Agentable source tree without an installed tool, build in Release and invoke `dotnet src/Agentable.Cli/bin/Release/net10.0/agentable.dll` in place of `agentable`.
+Identify the user's workspace and preserve its instructions. Keep this skill outside configuration directories. Resolve CLI paths against the process working directory and YAML paths against the workspace root. Use `--json`, check the exit code and inspect `success` and `diagnostics`. Help and version are plain text. If working from the Agentable source tree without an installed tool, build in Release and invoke `dotnet src/Agentable.Cli/bin/Release/net10.0/agentable.dll` in place of `agentable`.
 
 ## Inspect the data
 
@@ -13,6 +13,7 @@ The examples use PowerShell. Substitute the actual directory, table, key and fie
 
 ```powershell
 $work = './Config'
+agentable -w $work --json workspace show
 agentable -w $work --json schema list
 agentable -w $work --json schema show Item
 agentable -w $work --json schema types
@@ -56,9 +57,30 @@ Run `validate --table Item --all-errors --json` with the workspace option. Norma
 
 All errors must be resolved together. For multiple cells, pass `{"repairs":[{"location":"Data!D4","expect":"3","value":"2"}]}` to `row repair Item --stdin`. All three properties are strings. Preserve spaces, leading zeros and empty strings. Preview and conditionally apply as above.
 
-## Schema changes and generation
+## Schema changes
 
 - For a new table, use `schema create` with explicit fields, then `xlsx create`. Inspect `--help` for array layouts. Keep table XML and its workbook together.
 - Before changing XML, inspect `xlsx diff <table>`. If an untracked workbook matches the original schema, preview and apply `xlsx sync <table> --adopt` first. Preserve field numbers. Reserve a removed name and number together.
 - Validate edited XML with `schema validate`. Check `xlsx diff` again and supply every mapping explicitly. Preview `xlsx sync` with `--dry-run`. Check removed values, fills, conversions and order. Use `--rename old=new` for a rename and `--drop` only for authorized removal. Move arrays between sheet and column layouts in a separate `--relayout` migration. Review every workbook affected by shared definitions.
-- Apply authorized migrations with `--if-match` and verify the results. Run workspace-wide `validate --all-errors` before generation. Use the requested `generate --proto-out <directory> --json-out <directory>` destinations. The CLI leaves unrelated and stale generated files in place.
+- Apply authorized migrations with `--if-match` and verify the results.
+
+## Workspace settings and generation
+
+Inspect `workspace show` for the global package and absolute output directories. Use the exact names in `data.targets`. An optional `agentable.yaml` at the workspace root declares them. Keep tables and field definitions in XML.
+
+```yaml
+package: game.config
+targets:
+  client:
+    protoOut: ../Client/Protocol
+    jsonOut: ../Client/Data
+  server:
+    protoOut: ../Server/Protocol
+    jsonOut: ../Server/Data
+```
+
+- The package defaults to `config` and applies to every protocol. C# tooling infers `Game.Config` from `game.config`. Compile targets independently.
+- Set `target="client"` or `target="client,server"` on a table or field, including struct members. Omitting it inherits all enclosing targets, including newly added ones. Review unrestricted data before adding an export destination. The key must reach every target of its table. Shared types follow visible references. Enumerations remain complete.
+- Check `schema show` and `schema types` for declared `targets`. A null list means inherited visibility. Row queries read complete data. Target-only changes leave the workbook layout unchanged. Run `schema validate` and workspace-wide `validate --all-errors` before generation.
+- For one configured target, run `agentable -w $work --json generate --target client`. To redirect that build, supply both `--proto-out` and `--json-out`. Use `generate --all-targets` only when all configured destinations are intended. Without configured targets use `agentable -w $work --json generate --proto-out ./Protocol --json-out ./Data`.
+- Check the returned target, table and output paths. Each selected directory maintains `.agentable-manifest.json` and retires unmodified managed files that leave the export, even when no tables remain. Treat the manifest as build metadata. On `CONFLICT` or `MANIFEST`, inspect the named path and preserve external edits. Use fresh override directories for an isolated build.

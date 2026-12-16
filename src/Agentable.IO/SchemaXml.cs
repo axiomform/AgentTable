@@ -7,8 +7,9 @@ using Agentable.Core;
 namespace Agentable.IO;
 
 // Register shared definitions before binding references so discovery order never affects type lookup.
-public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null)
+public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null, IEnumerable<string>? targetNames = null)
 {
+    private readonly HashSet<string> targets = new(targetNames ?? [], StringComparer.Ordinal);
     private sealed class Declaration(string path, XElement element)
     {
         public string Path { get; } = path;
@@ -71,7 +72,8 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null)
     public TableSchema Load(string path) => Read(path, root =>
     {
         var name = DefinitionName(root, path, "table");
-        Check(root, "name", "index", "comment");
+        Check(root, "name", "index", "comment", "target");
+        var scope = Targets(root);
         Dictionary<string, Declaration> local = new(StringComparer.OrdinalIgnoreCase);
         foreach (var node in root.Elements().Where(n => n.Name == "struct" || n.Name == "enum"))
         {
@@ -82,8 +84,33 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null)
         }
         var types = local.Values.Select(d => Resolve(d, local, 0)).ToArray();
         var (fields, reserved) = Members(root, local, 0);
-        return new TableSchema(name, Required(root, "index"), fields, reserved, types, (string?)root.Attribute("comment"));
+        if (scope != null)
+        {
+            foreach (var field in fields.Concat(types.OfType<StructSchema>().SelectMany(t => t.Fields)))
+                if (field.Targets?.Except(scope).FirstOrDefault() is { } outside)
+                    throw new TableError("TARGET", $"Target '{outside}' is outside the scope of table '{name}'",
+                        path, Line(root), field.Name);
+        }
+        return new TableSchema(name, Required(root, "index"), fields, reserved, types,
+            (string?)root.Attribute("comment"), scope);
     });
+
+    private string[]? Targets(XElement node)
+    {
+        if (node.Attribute("target") is not { } attr) return null;
+        var names = attr.Value.Split(',', StringSplitOptions.TrimEntries);
+        HashSet<string> seen = [];
+        foreach (var name in names)
+        {
+            if (name.Length == 0) throw Invalid("Expected a nonempty target name");
+            if (!targets.Contains(name)) throw Invalid($"Unknown target '{name}'");
+            if (!seen.Add(name)) throw Invalid($"Duplicate target '{name}'");
+        }
+        return names;
+
+        TableError Invalid(string message) => new("TARGET", message, location: Line(node),
+            field: node.Name == "field" ? (string?)node.Attribute("name") : null);
+    }
 
     public FieldType ResolveType(string text) => ParseType(text, null, 0);
 
@@ -176,7 +203,7 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null)
             else if (node.Name == "field")
             {
                 Check(node, "no", "name", "type", "comment", "default", "min", "max", "minLength", "maxLength",
-                    "unique", "minItems", "maxItems", "layout");
+                    "unique", "minItems", "maxItems", "layout", "target");
                 var name = Required(node, "name");
                 try
                 {
@@ -196,7 +223,7 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null)
                             "columns" => ArrayLayout.Columns,
                             "sheet" => ArrayLayout.Sheet,
                             _ => throw Bad(node, "The layout attribute must be columns or sheet")
-                        }));
+                        }, Targets(node)));
                 }
                 catch (TableError ex) when (ex.File == null)
                 {
@@ -250,7 +277,7 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null)
     public void Create(string path, TableSchema schema)
     {
         var root = new XElement("table", new XAttribute("name", schema.Name), new XAttribute("index", schema.Index),
-            Attr("comment", schema.Comment), schema.LocalTypes.Select(Definition),
+            Attr("comment", schema.Comment), Target(schema.Targets), schema.LocalTypes.Select(Definition),
             schema.Reserved.Select(Reserve), schema.Fields.Select(Member));
         using var output = new MemoryStream();
         new XDocument(root).Save(output);
@@ -270,7 +297,9 @@ public sealed class SchemaXml(IEnumerable<string>? deferredFiles = null)
             new XAttribute("name", f.Name), new XAttribute("type", f.TypeName), Attr("comment", f.Comment),
             Attr("default", f.Default), Attr("min", f.Min), Attr("max", f.Max),
             Attr("minLength", f.MinLength), Attr("maxLength", f.MaxLength), f.Unique ? Attr("unique", "true") : null,
-            Attr("minItems", f.MinItems), Attr("maxItems", f.MaxItems), Attr("layout", f.Layout?.ToString().ToLowerInvariant()));
+            Attr("minItems", f.MinItems), Attr("maxItems", f.MaxItems), Attr("layout", f.Layout?.ToString().ToLowerInvariant()),
+            Target(f.Targets));
+        static XAttribute? Target(IReadOnlyList<string>? names) => names == null ? null : new("target", string.Join(',', names));
         static XAttribute? Attr(string key, object? value) => value == null ? null : new(key, value);
     }
 

@@ -87,7 +87,7 @@ public sealed class DetailTests : TestWorkspace
         Assert.Equal("second", Assert.Single(ArrayOf(ws, "labels", "2")));
         Assert.Single(ws.Query("Item", new Dictionary<string, string> { ["drops[1].count"] = "1", ["drops[2].item_id"] = "14" }, 10).Rows);
         var output = Path.Combine(Root, "Generated");
-        var result = Assert.Single(ConfigGenerator.Generate(ws.LoadAll(), output, output));
+        var result = Assert.Single(ConfigGenerator.Generate(ws.LoadExports(output, output)));
         using var json = JsonDocument.Parse(File.ReadAllText(result.Json));
         var dropsJson = json.RootElement.GetProperty("rows")[0].GetProperty("drops");
         Assert.Equal("18446744073709551615", dropsJson[0].GetProperty("itemId").GetString());
@@ -316,7 +316,7 @@ public sealed class DetailTests : TestWorkspace
             book.Save();
         }
         var output = Path.Combine(Root, "Generated");
-        var original = Assert.Single(ConfigGenerator.Generate(ws.LoadAll(), output, output));
+        var original = Assert.Single(ConfigGenerator.Generate(ws.LoadExports(output, output)));
         var proto = File.ReadAllBytes(original.Proto);
         var json = File.ReadAllBytes(original.Json);
         var xml = File.ReadAllText(Xml);
@@ -346,7 +346,7 @@ public sealed class DetailTests : TestWorkspace
             Assert.Equal("18446744073709551615", data.Cell("F2").GetString());
             Assert.True(data.Cell("G2").IsEmpty());
         }
-        ConfigGenerator.Generate(ws.LoadAll(), output, output);
+        ConfigGenerator.Generate(ws.LoadExports(output, output));
         Assert.Equal(proto, File.ReadAllBytes(original.Proto));
         Assert.Equal(json, File.ReadAllBytes(original.Json));
         File.WriteAllText(Xml, xml);
@@ -358,7 +358,7 @@ public sealed class DetailTests : TestWorkspace
         ws.Sync("Item", request, false);
         Assert.False(ws.Diff("Item").NeedsSync);
         Assert.False(ws.Diff("Item").OrderDiffers);
-        ConfigGenerator.Generate(ws.LoadAll(), output, output);
+        ConfigGenerator.Generate(ws.LoadExports(output, output));
         Assert.Equal(proto, File.ReadAllBytes(original.Proto));
         Assert.Equal(json, File.ReadAllBytes(original.Json));
         using var restored = new XLWorkbook(Xlsx);
