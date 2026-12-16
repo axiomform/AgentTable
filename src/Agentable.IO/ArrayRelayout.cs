@@ -5,11 +5,11 @@ namespace Agentable.IO;
 
 public sealed partial class Workbook
 {
-    private MigrationResult MoveArrays(ArrayRelayout change, string backupDirectory, bool dryRun)
+    private PreparedMigration MoveArrays(ArrayRelayout change, Relations? relations)
     {
         var (sourceSchema, plan) = change;
         using var sourceBook = new Workbook(path, sourceSchema, original);
-        var rows = sourceBook.Read(writeChecks).Rows;
+        var rows = sourceBook.Read(writeChecks ?? relations).Rows;
         if (writeChecks?.Check().FirstOrDefault() is { } error) throw error;
         var previous = Layout.Headers;
         var from = sourceBook.ColumnMap();
@@ -51,7 +51,7 @@ public sealed partial class Workbook
         }
         WorkbookFormat.Apply(book, schema, plan.Order);
         Layout = WorkbookFormat.Inspect(book, schema);
-        var assembler = new ValueAssembler(schema.Layout);
+        var assembler = new ValueAssembler(schema.Layout, trackDefaults: relations != null);
         var candidate = ReadRows(assembler: assembler).ToArray();
         if (candidate.Length != rows.Count || candidate.Where((row, i) => row.SourceRow != rows[i].SourceRow ||
             !ValueAssembler.Equal(row.Values, rows[i].Values)).Any())
@@ -60,7 +60,7 @@ public sealed partial class Workbook
         var bytes = SerializeVerified(candidate);
         var impact = new MigrationImpact(rows.Count, previous, plan.Order, [], [], 0, 0, 0,
             assembler.DefaultedCells, detailCounts, moved);
-        return new(plan, impact, Revision, Publish(bytes, backupDirectory, dryRun));
+        return new(plan, impact, bytes, candidate);
 
         void Copy(IXLWorksheet old, int oldRow, string oldPath, IXLWorksheet target, int row, string newPath)
         {

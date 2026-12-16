@@ -3,12 +3,20 @@ using ClosedXML.Excel;
 
 namespace Agentable.IO;
 
+public sealed record PreparedMigration(MigrationPlan Plan, MigrationImpact Impact, byte[] Bytes, DataRow[] Rows);
+
 public sealed partial class Workbook
 {
     public MigrationResult Migrate(Migration request, string backupDirectory, bool dryRun)
     {
+        var candidate = PrepareMigration(request);
+        return new(candidate.Plan, candidate.Impact, Revision, Publish(candidate.Bytes, backupDirectory, dryRun));
+    }
+
+    public PreparedMigration PrepareMigration(Migration request, Relations? relations = null)
+    {
         if (request.Relayout.Length != 0)
-            return MoveArrays(ArrayRelayout.Prepare(Layout, schema, request), backupDirectory, dryRun);
+            return MoveArrays(ArrayRelayout.Prepare(Layout, schema, request), relations);
         var plan = Layout.Plan(schema, request);
         request = plan.Operations;
         var beforeOrder = Layout.Headers;
@@ -54,6 +62,7 @@ public sealed partial class Workbook
             int width = Math.Max(group.Count(), fields.Length);
             var values = new XLCellValue[fields.Length];
             var drops = group.Intersect(dropped).ToArray();
+            var slots = ArraySlots(group, fields, columns);
             var targetKeyColumn = Array.FindIndex(fields, f => f.Name == schema.Index) + 1;
             foreach (var row in rows)
             {
@@ -78,9 +87,23 @@ public sealed partial class Workbook
                     else
                     {
                         values[i] = fills[field.Name];
-                        if (!IsEmpty(values[i])) filled++;
                     }
                 }
+                foreach (var slot in slots)
+                {
+                    var present = slot.Source.Any(index => !IsEmpty(sourceSheet.Cell(row, index).Value));
+                    if (!present)
+                    {
+                        // Filling a new member must not create an element in an unused slot.
+                        foreach (var i in slot.Target)
+                            if (!origins.ContainsKey(fields[i].Name)) values[i] = default;
+                    }
+                    else if (slot.Target.All(i => IsEmpty(values[i])))
+                        throw new TableError("EMPTY_ELEMENT", "Removing the last populated member would erase an array element",
+                            path, $"{sourceName}!{row}:{row}", slot.Name);
+                }
+                for (int i = 0; i < fields.Length; i++)
+                    if (!origins.ContainsKey(fields[i].Name) && !IsEmpty(values[i])) filled++;
                 if (data && values.All(IsEmpty))
                     throw new TableError("EMPTY_ROW", $"The migration would leave row {row} empty", path);
                 for (int i = 0; i < width; i++)
@@ -113,13 +136,40 @@ public sealed partial class Workbook
         }
         WorkbookFormat.Apply(book, schema, plan.Order);
         Layout = WorkbookFormat.Inspect(book, schema);
-        var assembler = new ValueAssembler(schema.Layout);
-        var bytes = SerializeVerified(ReadRows(origins, assembler: assembler).ToArray(), origins);
+        var assembler = new ValueAssembler(schema.Layout, trackDefaults: relations != null);
+        var candidate = ReadRows(origins, assembler: assembler, relations: relations).ToArray();
+        var bytes = SerializeVerified(candidate, origins);
         var impact = new MigrationImpact(count, beforeOrder, plan.Order, added, dropped,
             removed, converted, filled, assembler.DefaultedCells, detailRows);
-        return new(plan, impact, Revision, Publish(bytes, backupDirectory, dryRun));
+        return new(plan, impact, bytes, candidate);
 
         TableError Conflict(string reason) => new("MIGRATION", reason, path);
+    }
+
+    private sealed record ArraySlot(string Name, int[] Source, int[] Target);
+
+    // Pair only retained indexed struct elements by confirmed number path. A detail
+    // element has an explicit owner/position and does not depend on its member cells.
+    private ArraySlot[] ArraySlots(IEnumerable<string> sourceNames, Field[] fields, Dictionary<string, int> columns)
+    {
+        if (Layout.Bindings.Count == 0) return [];
+        var old = sourceNames.SelectMany(name => Slots(Layout.Bindings[name], columns[name])).ToLookup(s => s.Path);
+        return fields.SelectMany((field, i) => Slots(schema.ByName[field.Name].Binding, i))
+            .GroupBy(s => s.Path).Where(g => old.Contains(g.Key))
+            .Select(g => new ArraySlot(old[g.Key].First().Name, old[g.Key].Select(s => s.Column).ToArray(),
+                g.Select(s => s.Column).ToArray())).ToArray();
+
+        static IEnumerable<(string Path, string Name, int Column)> Slots(ColumnBinding column, int physical)
+        {
+            var numbers = column.NumberPath;
+            var offset = 0;
+            for (int i = 0; i < numbers.Length - 1; i++)
+            {
+                if (numbers[i] != ']') continue;
+                offset = column.Name.IndexOf(']', offset) + 1;
+                if (numbers[i - 1] != '[') yield return (numbers[..(i + 1)], column.Name[..offset], physical);
+            }
+        }
     }
 
     private object ReadPreviousKey(IXLWorksheet sourceSheet, int row, int column, ColumnBinding binding)

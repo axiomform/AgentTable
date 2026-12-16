@@ -21,6 +21,8 @@ public sealed partial class Workbook : IDisposable
         Relations? writeChecks = null)
         : this(path, schema, File.ReadAllBytes(path), snapshot, ifMatch) => this.writeChecks = writeChecks;
 
+    public static Workbook FromBytes(string path, TableSchema schema, byte[] bytes) => new(path, schema, bytes);
+
     private Workbook(string path, TableSchema schema, byte[] bytes, SchemaSnapshot? snapshot = null, string? ifMatch = null)
     {
         this.schema = schema;
@@ -71,8 +73,8 @@ public sealed partial class Workbook : IDisposable
 
     public TableData Read(Relations? relations = null) => new(schema, ReadRows(relations: relations).ToArray());
 
-    public IEnumerable<DataRow> Rows(bool trackDefaults) =>
-        ReadRows(assembler: new ValueAssembler(schema.Layout, trackDefaults));
+    public IEnumerable<DataRow> Rows(bool trackDefaults, Relations? relations = null) =>
+        ReadRows(assembler: new ValueAssembler(schema.Layout, trackDefaults), relations: relations);
 
     public int Validate(ValidationErrors errors, Relations? relations = null) =>
         ReadRows(errors: errors, relations: relations).Count();
@@ -279,7 +281,11 @@ public sealed partial class Workbook : IDisposable
                     throw new TableError("CELL_TYPE", $"Unsupported cell type {cell.DataType}");
                 return cell.Value;
             }
-            var text = CellText(cell, Layout.Bindings[name].Scalar, convertTo.Scalar);
+            var sourceType = Layout.Bindings[name].Scalar;
+            var text = CellText(cell, sourceType, convertTo.Scalar);
+            // A renamed enclosing type changes the signature but not the stored leaf.
+            if (sourceType != null && sourceType == convertTo.Scalar) return cell.Value;
+            if (!string.IsNullOrEmpty(text)) Scalars.CheckConversion(sourceType, convertTo, text);
             return AsCell(convertTo, text);
         }
         catch (TableError ex)

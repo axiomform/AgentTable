@@ -67,6 +67,49 @@ public sealed class MigrationTests : TestWorkspace
         Assert.Equal("Data!B2", error.Location);
     }
 
+    [Theory]
+    [InlineData("long", "double", "9007199254740993")]
+    [InlineData("ulong", "double", "18446744073709551615")]
+    [InlineData("int", "float", "16777217")]
+    [InlineData("double", "float", "0.1")]
+    [InlineData("string", "int", "00042")]
+    public void RefuseLossBeforeSerialization(string from, string to, string value)
+    {
+        var ws = ChangeNumericType(from, to, value);
+        var error = RejectMigration(ws, ConvertPrice(), "PRECISION");
+        Assert.Equal("price", error.Field);
+        Assert.Equal("Data!B2", error.Location);
+    }
+
+    [Fact]
+    public void FillOnlyExistingElementsAndProtectTheirPresenceWhenDroppingAMember()
+    {
+        File.WriteAllText(Xml, """
+            <table name="Item" index="id">
+              <struct name="Reward"><field no="1" name="count" type="int" default="1"/></struct>
+              <field no="1" name="id" type="int"/>
+              <field no="2" name="drops" type="Reward[]" maxItems="2"/>
+            </table>
+            """);
+        var ws = new Workspace(Root);
+        ws.CreateWorkbook("Item");
+        ws.Add("Item", new Dictionary<string, string> { ["id"] = "1", ["drops[0].count"] = "3" });
+        var member = """<field no="2" name="bonus" type="int" presence="optional"/>""";
+        ws = Replace("</struct>", member + "</struct>");
+        var request = new Migration
+        {
+            Add = ["drops"], Fill = new() { ["drops[0].bonus"] = "9", ["drops[1].bonus"] = "9" }
+        };
+        Assert.Equal(1, ws.Sync("Item", request, true).Impact.FilledCells);
+        Assert.Equal(1, ws.Sync("Item", request, false).Impact.FilledCells);
+        Assert.Single(Assert.IsType<object[]>(ws.Get("Item", "1").Values["drops"]));
+        ws.Add("Item", new Dictionary<string, string> { ["id"] = "2", ["drops[0].bonus"] = "9" });
+        ws = Replace(member, """<reserved no="2" name="bonus"/>""");
+        var error = RejectMigration(ws, new() { Drop = ["drops"] }, "EMPTY_ELEMENT");
+        Assert.Equal("drops[0]", error.Field);
+        Assert.Equal("Data!3:3", error.Location);
+    }
+
     [Fact]
     public void AcceptSafeNumericCellsAndExactTextDuringConversion()
     {

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text.RegularExpressions;
 
 namespace Agentable.Core;
@@ -66,6 +67,27 @@ public static class Scalars
             ScalarType.Double when double.TryParse(text, real, Invariant, out var d) && double.IsFinite(d) => d,
             _ => throw new TableError("TYPE_MISMATCH", $"Value '{text}' for field {field.Name} cannot be parsed as {field.TypeName}", field: field.Name)
         };
+    }
+
+    // Check before writing the new value. Reopening the workbook only detects losses
+    // during serialization, after the original integer or text may already be gone.
+    public static void CheckConversion(ScalarType? source, Field target, string text)
+    {
+        var value = Parse(target, text);
+        var loss = source switch
+        {
+            ScalarType.String => Text(value) != text,
+            ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong
+                when value is double or float =>
+                !BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, Invariant, out var number) ||
+                number != new BigInteger(Convert.ToDouble(value, Invariant)),
+            ScalarType.Double when value is float single =>
+                !double.TryParse(text, NumberStyles.Float, Invariant, out var number) || number != single,
+            _ => false
+        };
+        if (loss)
+            throw new TableError("PRECISION", $"Converting '{text}' to {target.TypeName} would change its value or spelling",
+                field: target.Name);
     }
 
     public static void ValidateConstraints(Field field)
