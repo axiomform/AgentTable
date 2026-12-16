@@ -137,6 +137,44 @@ public sealed class CliTests : TestWorkspace
     }
 
     [Fact]
+    public void PreviewAndApplyReportTheSamePhysicalChangesAndEffectiveDefaults()
+    {
+        Seed();
+        Invoke(0, "row", "add", "Item", "--set", "id=2", "--set", "name=  ", "--set", "can_sell=false");
+        Invoke(0, "row", "add", "Item", "--set", "id=3", "--set", "name=C", "--set", "price=0");
+        File.WriteAllText(Xml, """
+            <table name="Item" index="id">
+              <field no="5" name="kind" type="string"/>
+              <field no="3" name="cost" type="long" default="0"/>
+              <field no="1" name="id" type="int"/>
+              <field no="6" name="active" type="bool" default="false"/>
+              <reserved no="4" name="can_sell"/>
+              <reserved no="2" name="name"/>
+            </table>
+            """);
+        string[] args = ["xlsx", "sync", "Item", "--drop", "can_sell", "--drop", "name", "--rename", "price=cost",
+            "--convert", "cost", "--add", "active", "--add", "kind", "--reorder", "--fill", "kind=A=B"];
+        var original = File.ReadAllBytes(Xlsx);
+        var preview = Invoke(0, [.. args, "--dry-run"]);
+        Assert.Equal(original, File.ReadAllBytes(Xlsx));
+        Assert.Equal(JsonValueKind.Null, preview.GetProperty("backup").ValueKind);
+        var impact = preview.GetProperty("impact");
+        Assert.Equal(3, impact.GetProperty("rowCount").GetInt32());
+        Assert.Equal(["id", "name", "price", "can_sell"], impact.GetProperty("beforeOrder").Deserialize<string[]>()!);
+        Assert.Equal(["kind", "cost", "id", "active"], impact.GetProperty("afterOrder").Deserialize<string[]>()!);
+        Assert.Equal(["kind", "active"], impact.GetProperty("addedColumns").Deserialize<string[]>()!);
+        Assert.Equal(["name", "can_sell"], impact.GetProperty("droppedColumns").Deserialize<string[]>()!);
+        Assert.Equal(4, impact.GetProperty("nonEmptyValuesRemoved").GetInt32());
+        Assert.Equal(2, impact.GetProperty("convertedCells").GetInt32());
+        Assert.Equal(3, impact.GetProperty("filledCells").GetInt32());
+        Assert.Equal(4, impact.GetProperty("defaultedCells").GetInt32());
+        var result = Invoke(0, args);
+        Assert.Equal(impact.GetRawText(), result.GetProperty("impact").GetRawText());
+        Assert.Equal(original, File.ReadAllBytes(result.GetProperty("backup").GetString()!));
+        Assert.Equal("A=B", Invoke(0, "row", "get", "Item", "--key", "2").GetProperty("kind").GetString());
+    }
+
+    [Fact]
     public void MigrationsAreExplicitAndReadOnlyOnFailure()
     {
         Seed();

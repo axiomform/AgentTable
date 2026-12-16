@@ -218,7 +218,7 @@ public sealed class CliApp
         var rekey = new Option<bool>("--rekey") { Description = "Confirm a change of primary key" };
         var refresh = new Option<bool>("--refresh") { Description = "Refresh styles, comments, and Excel validation rules" };
         var adopt = new Option<bool>("--adopt") { Description = "Record field signatures for an untracked workbook with matching headers" };
-        var preview = new Option<bool>("--dry-run") { Description = "Preview and validate the migration without writing changes" };
+        var preview = new Option<bool>("--dry-run") { Description = "Verify the candidate file and report migration impact without writing changes" };
         Bind(group, new("sync", "Apply explicit migration operations to one table")
             { target, add, drop, rename, convert, fill, reorder, rekey, refresh, adopt, preview },
             (ws, p) => ws.Sync(p.GetValue(target)!, new Migration

@@ -167,6 +167,47 @@ public sealed class MigrationTests : TestWorkspace
     }
 
     [Fact]
+    public void PreviewCountsOnlyPopulatedRowsAndKeepsDefaultsInXml()
+    {
+        var ws = new Workspace(Root);
+        ws.CreateSchema("Item", ".", "id", []);
+        ws.CreateWorkbook("Item");
+        ws = Replace("</table>", "<field no='2' name='tag' type='string' default='new'/></table>");
+        var request = new Migration { Add = ["tag"] };
+        var empty = ws.Sync("Item", request, true).Impact;
+        Assert.Equal(0, empty.RowCount);
+        Assert.Equal(0, empty.DefaultedCells);
+        Assert.Equal(["tag"], empty.AddedColumns);
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            book.Worksheet(1).Cell("A8").Value = 1;
+            book.Save();
+        }
+        var change = ws.Sync("Item", request, false);
+        Assert.Equal(1, change.Impact.RowCount);
+        Assert.Equal(1, change.Impact.DefaultedCells);
+        Assert.Equal(0, change.Impact.FilledCells);
+        Assert.Equal(8, ws.Get("Item", "1").SourceRow);
+        using var saved = new XLWorkbook(Xlsx);
+        Assert.True(saved.Worksheet(1).Cell("B8").Value.IsBlank);
+    }
+
+    [Fact]
+    public void RejectFormulasEvenInDroppedColumns()
+    {
+        Seed();
+        using (var book = new XLWorkbook(Xlsx))
+        {
+            book.Worksheet(1).Cell("D2").FormulaA1 = "A2=1";
+            book.Save();
+        }
+        var ws = Replace("<field no=\"4\" name=\"can_sell\" type=\"bool\" default=\"false\" />",
+            "<reserved no=\"4\" name=\"can_sell\"/>");
+        var error = RejectMigration(ws, new() { Drop = ["can_sell"] }, "FORMULA");
+        Assert.Equal("Data!D2", error.Location);
+    }
+
+    [Fact]
     public void RequireExplicitRenameAndTypeChange()
     {
         Seed();

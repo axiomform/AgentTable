@@ -109,7 +109,10 @@ public sealed record SheetLayout(string[] Headers, IReadOnlyDictionary<string, C
 }
 
 public sealed record MigrationPlan(string[] Order, IReadOnlyDictionary<string, string> SourceByTarget, Migration Operations);
-public sealed record MigrationResult(MigrationPlan Plan, string? Backup);
+public sealed record MigrationImpact(int RowCount, string[] BeforeOrder, string[] AfterOrder,
+    string[] AddedColumns, string[] DroppedColumns, long NonEmptyValuesRemoved, long ConvertedCells,
+    long FilledCells, long DefaultedCells);
+public sealed record MigrationResult(MigrationPlan Plan, MigrationImpact Impact, string? Backup);
 
 public sealed record ExtraColumn(string Name, ColumnBinding? Before, bool? Reserved);
 public sealed record SignatureChange(ColumnBinding Before, ColumnBinding After);

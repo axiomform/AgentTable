@@ -142,42 +142,61 @@ public sealed class Workbook : IDisposable
             cell.Value = value;
     }
 
+    private static bool IsEmpty(XLCellValue value) => value.IsBlank || value.IsText && value.GetText().Length == 0;
+
+    private XLCellValue MigrationValue(IXLCell cell, string name, Field? convertTo)
+    {
+        try
+        {
+            if (cell.HasFormula) throw new TableError("FORMULA", "Formulas are not allowed");
+            if (convertTo == null) return cell.Value;
+            var text = CellText(cell, Layout.Bindings[name].Type, convertTo.Type);
+            return AsCell(convertTo, text);
+        }
+        catch (TableError ex)
+        {
+            throw new TableError(ex.Code, ex.Message, path, "Data!" + cell.Address, name);
+        }
+    }
+
     public MigrationResult Migrate(Migration request, string backupDirectory, bool dryRun)
     {
         var plan = Layout.Plan(schema, request);
+        var beforeOrder = Layout.Headers;
         var columns = ColumnMap();
-        var fields = plan.Order.Select(schema.GetField).ToArray();
+        var origins = plan.SourceByTarget.ToDictionary(p => p.Key, p => new SourceColumn(p.Value, columns[p.Value]));
+        var target = schema.Fields.ToDictionary(f => f.Name);
+        var fields = plan.Order.Select(name => target[name]).ToArray();
+        var conversions = request.Convert.ToHashSet();
+        var added = plan.Order.Except(origins.Keys).ToArray();
+        var dropped = beforeOrder.Intersect(request.Drop).ToArray();
+        var fills = added.ToDictionary(name => name, name => AsCell(target[name], request.Fill.GetValueOrDefault(name)));
         int width = Math.Max(columns.Count, fields.Length);
-
-        foreach (var row in DataRows())
+        var rows = DataRows();
+        long removed = 0, converted = 0, filled = 0, defaulted = 0;
+        var values = new XLCellValue[fields.Length];
+        foreach (var row in rows)
         {
-            var values = new XLCellValue[fields.Length];
+            foreach (var name in dropped)
+                if (!IsEmpty(MigrationValue(sheet.Cell(row, columns[name]), name, null))) removed++;
+
             for (int i = 0; i < fields.Length; i++)
             {
                 var field = fields[i];
-                if (!plan.SourceByTarget.TryGetValue(field.Name, out var from))
+                if (origins.TryGetValue(field.Name, out var from))
                 {
-                    values[i] = AsCell(field, request.Fill.GetValueOrDefault(field.Name));
-                    continue;
+                    var convert = conversions.Contains(field.Name);
+                    values[i] = MigrationValue(sheet.Cell(row, from.Column), from.Name, convert ? field : null);
+                    if (convert && !IsEmpty(values[i])) converted++;
                 }
-                var cell = sheet.Cell(row, columns[from]);
-                if (cell.HasFormula)
-                    throw new TableError("FORMULA", "Formulas are not allowed", path, "Data!" + cell.Address, from);
-                if (request.Convert.Contains(field.Name))
+                else
                 {
-                    try
-                    {
-                        var text = CellText(cell, Layout.Bindings[from].Type, field.Type);
-                        values[i] = AsCell(field, text);
-                    }
-                    catch (TableError ex)
-                    {
-                        throw new TableError(ex.Code, ex.Message, path, "Data!" + cell.Address, from);
-                    }
+                    values[i] = fills[field.Name];
+                    if (!IsEmpty(values[i])) filled++;
                 }
-                else values[i] = cell.Value;
+                if (IsEmpty(values[i]) && field.Default != null) defaulted++;
             }
-            if (values.All(v => v.IsBlank || v.IsText && v.GetText().Length == 0))
+            if (values.All(IsEmpty))
                 throw new TableError("EMPTY_ROW", $"The migration would leave row {row} empty", path);
             for (int i = 0; i < width; i++)
                 SetLiteral(sheet.Cell(row, i + 1), i < fields.Length ? values[i] : default);
@@ -186,9 +205,10 @@ public sealed class Workbook : IDisposable
         sheet.Range(1, 1, 1, width).Clear(XLClearOptions.All);
         WorkbookFormat.Apply(book, sheet, schema, plan.Order);
         Layout = WorkbookFormat.Inspect(book, sheet);
-        var origins = plan.SourceByTarget.ToDictionary(p => p.Key, p => new SourceColumn(p.Value, columns[p.Value]));
         var bytes = SerializeVerified(origins);
-        return new(plan, dryRun ? null : SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory));
+        var impact = new MigrationImpact(rows.Length, beforeOrder, plan.Order, added, dropped,
+            removed, converted, filled, defaulted);
+        return new(plan, impact, dryRun ? null : SafeFiles.ReplaceWorkbook(path, original, bytes, backupDirectory));
     }
 
     public void WriteRow(int? row, IReadOnlyDictionary<string, string> values)
