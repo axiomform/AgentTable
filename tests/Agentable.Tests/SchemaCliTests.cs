@@ -115,6 +115,36 @@ public sealed class SchemaCliTests : SchemaCliWorkspace
     }
 
     [Fact]
+    public void RepeatingAnAttributeCannotRewriteUnrelatedXmlFormatting()
+    {
+        File.WriteAllText(Xml, "<table name='Item' index='id'><field name='id' no='1' type='int' min='0'/></table>");
+        var original = File.ReadAllBytes(Xml);
+        var error = Invoke(3, "schema", "field", "update", "Item", "id", "--min", "0", "--dry-run");
+        Assert.Equal("SCHEMA_EDIT", error.GetProperty("code").GetString());
+        var batch = Batch("""
+            {"operations":[
+              {"op":"field.update","table":"Item","field":"id","set":{"min":"0"}},
+              {"op":"type.add","name":"Point","kind":"struct","fields":[{"name":"x","type":"int"}]}
+            ]}
+            """);
+        var file = batch.GetProperty("files").EnumerateArray().Single(f => f.GetProperty("path").GetString() == Xml);
+        Assert.Equal("read", file.GetProperty("action").GetString());
+        Assert.DoesNotContain(batch.GetProperty("changes").EnumerateArray(), e => e.GetProperty("file").GetString() == Xml);
+        Assert.Equal(original, File.ReadAllBytes(Xml));
+    }
+
+    [Theory]
+    [InlineData("""{"op":"table.rekey","table":"Item","field":"bad\u0001key"}""", "FIELD_NAME")]
+    [InlineData("""{"op":"type.add","kind":"enum","name":"Grade","dir":"dir\u0000name"}""", "DIRECTORY")]
+    public void InvalidKeysAndDirectoriesIdentifyTheOperation(string operation, string code)
+    {
+        Seed();
+        var error = Batch("{\"operations\":[" + operation + "]}", 3);
+        Assert.Equal(code, error.GetProperty("code").GetString());
+        Assert.Equal("operations[0]", error.GetProperty("location").GetString());
+    }
+
+    [Fact]
     public void RequiresExactlyOneBatchInputAndKeepsOperationPositions()
     {
         Seed();

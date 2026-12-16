@@ -16,7 +16,7 @@ public sealed partial class SchemaDocuments
         public string Path { get; set; }
         public XDocument Document { get; }
         private readonly byte[]? original;
-        private bool dirty;
+        private XDocument? before;
 
         public Source(string path, XDocument document, byte[]? bytes = null)
         {
@@ -24,12 +24,14 @@ public sealed partial class SchemaDocuments
             Document = document;
             original = bytes;
             document.AddAnnotation(this);
-            document.Changed += (_, _) => dirty = true;
+            if (original != null) document.Changing += (_, _) => before ??= new XDocument(document);
         }
 
         public byte[] Bytes()
         {
-            if (!dirty && original != null) return original;
+            // LINQ to XML raises change events even for assignments of the same
+            // value. Never rewrite a file just to normalize its quoting or spacing.
+            if (original != null && (before == null || XNode.DeepEquals(before, Document))) return original;
             var encoding = SourceEncoding();
             using var output = new MemoryStream();
             using (var writer = XmlWriter.Create(output, new XmlWriterSettings
@@ -105,7 +107,7 @@ public sealed partial class SchemaDocuments
     {
         Names.CheckTable(name);
         var dir = directory ?? ".";
-        if (Path.IsPathRooted(dir) || dir.Split('/', '\\').Contains(".."))
+        if (dir.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || Path.IsPathRooted(dir) || dir.Split('/', '\\').Contains(".."))
             throw new TableError("DIRECTORY", "Expected a directory inside the workspace");
         var path = Path.GetFullPath(Path.Combine(root, dir, $"{name}.{kind}.xml"));
         CheckNew(path);
@@ -173,6 +175,7 @@ public sealed partial class SchemaDocuments
                         break;
                     case RekeyEdit k:
                         Touch("key", new(k.Table), "");
+                        Names.CheckField(k.Field);
                         var table = Owner(new(k.Table));
                         var key = (string)table.Attribute("index")!;
                         if (key == k.Field) throw Invalid("The primary key is unchanged");
@@ -211,6 +214,6 @@ public sealed partial class SchemaDocuments
                 new SchemaOwner(f.Owner.Parent == null ? null : Name(f.Owner.Parent), Name(f.Owner));
             return new FieldFill(scope, Name(f.Field), f.Value);
         }).ToArray();
-        return new(files, changes.ToArray(), literals);
+        return new(files, changes.Where(c => c.Before != c.After).ToArray(), literals);
     }
 }
