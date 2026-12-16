@@ -68,6 +68,26 @@ public sealed class CliTests : TestWorkspace
     }
 
     [Fact]
+    public void JsonPreservesSignedAndUnsigned64BitValuesInKeysAndBothArrayLayouts()
+    {
+        Invoke(0, "schema", "create", "Item", "--field", "id:ulong", "--field", "numbers:long[]:2",
+            "--field", "links:ulong[]:sheet");
+        Invoke(0, "xlsx", "create", "Item");
+        const string key = "18446744073709551615";
+        const string numbers = """["-9223372036854775808","9007199254740993"]""";
+        const string links = """["18446744073709551615","1"]""";
+        var result = Invoke(0, "row", "add", "Item", "--set", "id=" + key, "--set", "numbers=" + numbers,
+            "--set", "links=" + links);
+        Assert.Equal(key, result.GetProperty("key").GetString());
+        var row = Invoke(0, "row", "get", "Item", "--key", key);
+        Assert.Equal(key, row.GetProperty("id").GetString());
+        Assert.Equal(numbers, row.GetProperty("numbers").GetRawText());
+        Assert.Equal(links, row.GetProperty("links").GetRawText());
+        Assert.Equal("ASSIGNMENT", Invoke(3, "row", "update", "Item", "--key", key, "--set",
+            "links=[9007199254740993]").GetProperty("code").GetString());
+    }
+
+    [Fact]
     public void FullCommandLineWorkflow()
     {
         Invoke(0, "schema", "create", "Item", "--dir", "Game/Café",

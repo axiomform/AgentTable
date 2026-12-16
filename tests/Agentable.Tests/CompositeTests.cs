@@ -58,7 +58,7 @@ public sealed class CompositeTests : TestWorkspace
         ["id"] = "7",
         ["cost.item_id"] = "18446744073709551615",
         ["enemy_ids"] = "[4,8]",
-        ["rewards"] = """[{"item_id":100,"count":5,"rarity":"RARE"},{"item_id":101}]""",
+        ["rewards"] = """[{"item_id":"100","count":5,"rarity":"RARE"},{"item_id":"101"}]""",
         ["flags"] = """["ON","OFF"]""",
         ["info"] = """{"label":"=0001"}"""
     };
@@ -81,7 +81,7 @@ public sealed class CompositeTests : TestWorkspace
         Assert.Equal("4[1].2", description.GetProperty("columns")[11].GetProperty("numberPath").GetString());
         Run(["row", "add", "Item", ..Values.SelectMany(p => new[] { "--set", $"{p.Key}={p.Value}" })]);
         var row = Run("row", "get", "Item", "--key", "7");
-        Assert.Equal(ulong.MaxValue, row.GetProperty("cost").GetProperty("item_id").GetUInt64());
+        Assert.Equal("18446744073709551615", row.GetProperty("cost").GetProperty("item_id").GetString());
         Assert.Equal("UNSPECIFIED", row.GetProperty("cost").GetProperty("rarity").GetString());
         Assert.Equal(1, row.GetProperty("rewards")[1].GetProperty("count").GetInt32());
         Assert.Equal("RARE", row.GetProperty("rewards")[0].GetProperty("rarity").GetString());
@@ -205,9 +205,9 @@ public sealed class CompositeTests : TestWorkspace
             ("rewards[1]", "{}", "ASSIGNMENT"),
             ("rewards", "[{}]", "ASSIGNMENT"), ("rewards", "[null]", "ASSIGNMENT"),
             ("rewards", """[{"count":1}]""", "REQUIRED"), ("rewards", "[", "ASSIGNMENT"),
-            ("cost", """{"item_id":12,"bad":1}""", "ASSIGNMENT"),
-            ("cost", """{"item_id":1,"item_id":2}""", "ASSIGNMENT"),
-            ("cost", """{"item_id":"1"}""", "ASSIGNMENT"),
+            ("cost", """{"item_id":"12","bad":1}""", "ASSIGNMENT"),
+            ("cost", """{"item_id":"1","item_id":"2"}""", "ASSIGNMENT"),
+            ("cost", """{"item_id":1}""", "ASSIGNMENT"),
             ("enemy_ids", "[]", "ARRAY_LENGTH"), ("enemy_ids", "[1,2,3,4]", "ARRAY_LENGTH"),
             ("enemy_ids[0]", "", "ARRAY_GAP"), ("enemy_ids[3]", "1", "UNKNOWN_FIELD"),
             ("cost.rarity", "rare", "ENUM_VALUE"), ("flags", "[1]", "ASSIGNMENT"),

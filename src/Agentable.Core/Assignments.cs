@@ -4,6 +4,26 @@ namespace Agentable.Core;
 
 public static class Assignments
 {
+    public static string JsonScalar(Field field, JsonElement literal, string path)
+    {
+        var token = literal.ValueKind;
+        var text = field.Scalar switch
+        {
+            null or ScalarType.String when token == JsonValueKind.String => literal.GetString()!,
+            ScalarType.Long or ScalarType.ULong when token == JsonValueKind.String => literal.GetString()!,
+            ScalarType.Long or ScalarType.ULong => throw Invalid($"expected a decimal string for {field.TypeName}"),
+            ScalarType.Bool when token is JsonValueKind.True or JsonValueKind.False => literal.GetRawText(),
+            ScalarType.Int or ScalarType.UInt or ScalarType.Float or ScalarType.Double
+                when token == JsonValueKind.Number => literal.GetRawText(),
+            _ => throw Invalid($"expected {field.TypeName}")
+        };
+        if (text.Length == 0 && field.Default != "")
+            throw Invalid("empty text would be read as a missing value or a different default");
+        return text;
+
+        TableError Invalid(string reason) => new("ASSIGNMENT", $"Invalid {path}: {reason}", field: path);
+    }
+
     public static string Root(string path)
     {
         var separator = path.IndexOfAny(['[', '.']);
@@ -130,17 +150,7 @@ public static class Assignments
                 return populated;
             }
 
-            var token = literal.ValueKind;
-            var text = node.Field.Scalar switch
-            {
-                null or ScalarType.String when token == JsonValueKind.String => literal.GetString()!,
-                ScalarType.Bool when token is JsonValueKind.True or JsonValueKind.False => literal.GetRawText(),
-                ScalarType.Int or ScalarType.UInt or ScalarType.Long or ScalarType.ULong or ScalarType.Float or ScalarType.Double
-                    when token == JsonValueKind.Number => literal.GetRawText(),
-                _ => throw Invalid($"expected {node.Field.TypeName}")
-            };
-            if (text.Length == 0 && node.Field.Default != "")
-                throw Invalid("empty text would be read as a missing value or a different default");
+            var text = JsonScalar(node.Field, literal, node.Path);
             Add(node.Path, text);
             return text.Length > 0;
         }

@@ -39,7 +39,7 @@ public sealed class DetailTests : TestWorkspace
         ws.Add("Item", new Dictionary<string, string>
         {
             ["id"] = "1", ["next_id"] = "2",
-            ["drops"] = """[{"item_id":18446744073709551615},{"item_id":12,"count":5,"tier":"HIGH"}]""",
+            ["drops"] = """[{"item_id":"18446744073709551615"},{"item_id":"12","count":5,"tier":"HIGH"}]""",
             ["labels"] = """["=first","'002"," last "]""", ["tiers"] = """["HIGH","LOW"]"""
         });
         ws.Add("Item", new Dictionary<string, string>
@@ -78,7 +78,7 @@ public sealed class DetailTests : TestWorkspace
             { ["drops[1].count"] = "5", ["labels[1]"] = "'002" }, 10)).Values["id"]);
         ws.Update("Item", "1", new Dictionary<string, string>
         {
-            ["drops[0].tier"] = "HIGH", ["drops[1]"] = """{"item_id":13}""",
+            ["drops[0].tier"] = "HIGH", ["drops[1]"] = """{"item_id":"13"}""",
             ["drops[2].item_id"] = "14", ["tiers"] = "[]", ["labels"] = """["new"]"""
         });
         Assert.Equal(3, ArrayOf(ws, "drops").Length);
@@ -251,7 +251,7 @@ public sealed class DetailTests : TestWorkspace
             ("drops[4].count", "1", "ARRAY_GAP"),
             ("drops[2].count", "1", "REQUIRED"),
             ("drops[0].tier", "MISSING", "ENUM_VALUE"),
-            ("drops", """[{"item_id":1,"count":-1}]""", "RANGE"),
+            ("drops", """[{"item_id":"1","count":-1}]""", "RANGE"),
             ("labels", """["a","b","c","d"]""", "ARRAY_LENGTH"),
             ("tiers", """[null]""", "ASSIGNMENT"),
             ("drops[]", "[]", "UNKNOWN_FIELD"),

@@ -3,6 +3,7 @@ using System.CommandLine.Help;
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Agentable.Application;
 using Agentable.Core;
 using Agentable.Generator;
@@ -11,9 +12,23 @@ namespace Agentable.Cli;
 
 public sealed class CliApp
 {
+    // Row fields and keys are boxed. Keep counters such as migration impacts numeric.
+    private sealed class RowValueConverter : JsonConverter<object>
+    {
+        public override object Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, object value, JsonSerializerOptions options)
+        {
+            if (value is long or ulong) writer.WriteStringValue(Scalars.Text(value));
+            else JsonSerializer.Serialize(writer, value, value.GetType(), options);
+        }
+    }
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new RowValueConverter() }
     };
     private static readonly JsonSerializerOptions Pretty = new(Json) { WriteIndented = true };
     private readonly RootCommand root = new("Manage XML and XLSX configuration tables with Agentable");
