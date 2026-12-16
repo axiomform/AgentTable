@@ -87,6 +87,19 @@ public sealed class WorkspaceTests : TestWorkspace
     }
 
     [Fact]
+    public void PreserveLiteralTextAcrossUpdatesAndMigration()
+    {
+        var ws = Seed();
+        foreach (var literal in new[] { "'test", "''quoted", "  0001  ", "=A1+B1", "00123" })
+        {
+            ws.Update("Item", "1", new Dictionary<string, string> { ["name"] = literal });
+            Assert.Equal(literal, ws.Get("Item", "1").Values["name"]);
+            ws.Sync("Item", new() { Refresh = true }, false);
+            Assert.Equal(literal, ws.Get("Item", "1").Values["name"]);
+        }
+    }
+
+    [Fact]
     public void ErrorsLocateSourceCell()
     {
         var ws = Seed();

@@ -122,6 +122,15 @@ public sealed class Workbook : IDisposable
         };
     }
 
+    private static void SetLiteral(IXLCell cell, XLCellValue value)
+    {
+        // ClosedXML consumes one leading apostrophe as Excel's quote prefix.
+        if (value.IsText && value.GetText().StartsWith('\''))
+            cell.Value = "'" + value.GetText();
+        else
+            cell.Value = value;
+    }
+
     public MigrationPlan Migrate(Migration request)
     {
         var plan = Layout.Plan(schema, request);
@@ -160,7 +169,7 @@ public sealed class Workbook : IDisposable
             if (values.All(v => v.IsBlank || v.IsText && v.GetText().Length == 0))
                 throw new TableError("EMPTY_ROW", $"迁移会清空第 {row} 行", path);
             for (int i = 0; i < width; i++)
-                sheet.Cell(row, i + 1).Value = i < fields.Length ? values[i] : default;
+                SetLiteral(sheet.Cell(row, i + 1), i < fields.Length ? values[i] : default);
         }
 
         sheet.Range(1, 1, 1, width).Clear(XLClearOptions.All);
@@ -181,7 +190,7 @@ public sealed class Workbook : IDisposable
         foreach (var (name, text) in values)
         {
             var field = schema.GetField(name);
-            sheet.Cell(number, columns[name]).Value = AsCell(field, text);
+            SetLiteral(sheet.Cell(number, columns[name]), AsCell(field, text));
         }
         if (row == null && sheet.Row(number).IsEmpty(XLCellsUsedOptions.Contents))
             throw new TableError("REQUIRED", "禁止添加空记录", path);

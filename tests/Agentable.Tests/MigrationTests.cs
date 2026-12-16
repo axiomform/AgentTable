@@ -67,6 +67,20 @@ public sealed class MigrationTests : TestWorkspace
     }
 
     [Fact]
+    public void SameNameTypeChangeRequiresConversionAndNumbersAreStable()
+    {
+        Seed();
+        var ws = Replace("name=\"price\" type=\"int\"", "name=\"price\" type=\"long\"");
+        Assert.Equal(["price"], ws.Diff("Item").Changed);
+        Error("SYNC_REQUIRED", () => ws.LoadAll());
+        Error("MIGRATION", () => ws.Sync("Item", new() { Refresh = true }, false));
+        ws.Sync("Item", new() { Convert = ["price"] }, false);
+        Assert.Equal(100L, ws.Get("Item", "1").Values["price"]);
+        ws = Replace("no=\"3\"", "no=\"8\"");
+        Error("MIGRATION", () => ws.Sync("Item", new() { Refresh = true }, false));
+    }
+
+    [Fact]
     public void HandwrittenWorkbookHasNoRequiredMetadata()
     {
         File.WriteAllText(Xml, "<table name='Item' index='id'><field no='1' name='id' type='long'/></table>");
