@@ -1,8 +1,0 @@
-package: game.config
-targets:
-  client:
-    protoOut: ../client/Protocol
-    jsonOut: ../client/Data
-  server:
-    protoOut: ../server/Protocol
-    jsonOut: ../server/Live Data

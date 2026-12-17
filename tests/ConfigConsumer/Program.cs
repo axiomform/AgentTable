@@ -19,14 +19,14 @@ var monsters = Load<MonsterTable>("Monster").Rows.ToDictionary(row => row.Id);
 var skills = Load<SkillTable>("Skill").Rows.ToDictionary(row => row.Id);
 var stages = Load<StageTable>("Stage").Rows.ToDictionary(row => row.Id);
 
-if (items.Count != 3 || levels.Count != 3 || monsters.Count != 1 || skills.Count != 1 || stages.Count != 1)
+if (items.Count != 3 || levels.Count != 3 || monsters.Count != 4 || skills.Count != 3 || stages.Count != 3)
     throw new InvalidDataException("Unexpected configuration counts.");
 
-var monster = monsters[101];
+var monster = monsters[104];
 var reward = items[monster.Reward.ItemId];
 var level = levels[monster.Level];
 var skill = skills[monster.SkillId];
-if (monster.TotalExp != 9_007_199_254_740_993UL || level.BonusRate != 1.25f || skill.Name != "Echo" ||
+if (monster.TotalExp != 9_007_199_254_740_993UL || level.BonusRate != 1.25f || skill.Name != "Frost" ||
     reward.SellPrice != 10 || items[1003].MaxStack != 1 || !items[1003].HasTradable || items[1003].Tradable ||
     !items[1003].HasDescription || items[1003].Description != "")
     throw new InvalidDataException("The consumer read unexpected lookup values or default presence.");
@@ -41,8 +41,15 @@ if (!cost.Equals(monster.Reward) || !cost.HasQuantity || cost.Quantity != 1L || 
     stage.Rewards[0].Quantity != 7L || stage.Rewards[0].Rarity != Rarity.Rare || !stage.Rewards[1].Equals(cost) ||
     !stage.Info.HasKind || stage.Info.Kind != StageRow.Types.StageKind.Normal ||
     stage.Info.BonusIds.Single() != ulong.MaxValue || !stage.Tiers.SequenceEqual([Rarity.Common, Rarity.Rare]) ||
-    !stage.Drops.SequenceEqual(stage.Rewards) || !stage.Tags.SequenceEqual(["first", "last"]))
+    !stage.Drops.SequenceEqual(stage.Rewards) || !stage.Tags.SequenceEqual(["forest", "tutorial"]))
     throw new InvalidDataException("The consumer read unexpected structured values or enum presence.");
+
+var boss = stages[43];
+var ridge = stages[boss.NextId];
+if (boss.Info.Kind != StageRow.Types.StageKind.Boss || boss.Drops.Count != 2 ||
+    boss.Rewards.Single().ItemId != ridge.Cost.ItemId || ridge.Info.Chapter != 2 || ridge.Info.Number != 1 ||
+    ridge.HasNextId || ridge.HasRepeatable || ridge.Drops.Count != 0)
+    throw new InvalidDataException("Unexpected chapter progression, rewards or optional values.");
 
 var icon = StageRow.Descriptor.FindFieldByNumber(9);
 var weight = ItemStack.Descriptor.FindFieldByNumber(5);
@@ -53,7 +60,8 @@ if (quantity.Name != "quantity" || quantity.FieldType != Google.Protobuf.Reflect
 if (StageRow.Descriptor.FullName != "game.config.StageRow" ||
     (args[1] == "client"
         ? weight != null || !Equals(icon?.Accessor.GetValue(stage), "stage_icon")
-        : icon != null || !Equals(weight?.Accessor.GetValue(stage.Drops[0]), 20)))
+        : icon != null || !Equals(weight?.Accessor.GetValue(stage.Drops[0]), 20) ||
+          !Equals(weight?.Accessor.GetValue(boss.Drops[0]), 75)))
     throw new InvalidDataException($"Unexpected protocol or data for {args[1]}.");
 
-Console.WriteLine($"Verified {args[1]} fields, five tables, nine rows, shared types, optional values and ProtoJSON round trips.");
+Console.WriteLine($"Verified {args[1]} fields, five tables, sixteen rows, shared types, optional values and ProtoJSON round trips.");

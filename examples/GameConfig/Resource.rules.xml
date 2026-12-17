@@ -1,6 +1,8 @@
 <rules name="Resource">
   <uniqueAcross>
     <field ref="Item.id" />
+    <field ref="Monster.id" />
+    <field ref="Skill.id" />
     <field ref="Stage.id" />
   </uniqueAcross>
 </rules>

@@ -1,0 +1,8 @@
+package: game.config
+targets:
+  client:
+    protoOut: ../artifacts/client/Protocol
+    jsonOut: ../artifacts/client/Data
+  server:
+    protoOut: ../artifacts/server/Protocol
+    jsonOut: ../artifacts/server/Live Data

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<table name="Monster" index="id">
+  <field no="1" name="id" type="int" min="1" />
+  <field no="6" name="name" type="string" minLength="1" maxLength="64" unique="true" />
+  <field no="2" name="level" type="uint" ref="Level.level" />
+  <field no="3" name="skill_id" type="int" ref="Skill.id" />
+  <field no="5" name="total_exp" type="ulong" comment="Experience awarded on defeat" />
+  <field no="4" name="reward" type="ItemStack" />
+</table>

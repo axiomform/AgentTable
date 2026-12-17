@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<table name="Skill" index="id">
+  <field no="1" name="id" type="int" min="1" />
+  <field no="2" name="name" type="string" minLength="1" maxLength="64" unique="true" />
+  <field no="3" name="cooldown_ms" type="uint" min="1" default="1000" comment="Time between casts in milliseconds" />
+</table>

@@ -1,0 +1,29 @@
+<table name="Stage" index="id">
+  <struct name="Info">
+    <field no="3" name="chapter" type="uint" min="1" />
+    <field no="4" name="number" type="uint" min="1" comment="Stage number within the chapter" />
+    <field no="1" name="kind" type="StageKind" default="NORMAL" />
+    <field no="2" name="bonus_ids" type="ulong[]" maxItems="2" uniqueItems="true" comment="External bonus event IDs" />
+  </struct>
+  <enum name="StageKind">
+    <value no="0" name="NORMAL" />
+    <value no="1" name="BOSS" />
+  </enum>
+  <field no="1" name="id" type="int" min="1" />
+  <field no="12" name="name" type="string" minLength="1" maxLength="64" />
+  <field no="5" name="info" type="Info" />
+  <field no="10" name="next_id" type="int" presence="optional" ref="Stage.id" />
+  <field no="11" name="repeatable" type="bool" presence="optional" />
+  <field no="9" name="icon" type="string" default="stage_icon" target="client" />
+  <field no="3" name="enemy_ids" type="int[]" minItems="1" maxItems="3" uniqueItems="true" ref="Monster.id" />
+  <field no="2" name="cost" type="ItemStack" comment="Item consumed on entry" />
+  <field no="6" name="tiers" type="Rarity[]" maxItems="2" uniqueItems="true" comment="Available reward tiers" />
+  <field no="4" name="rewards" type="ItemStack[]" maxItems="3" uniqueBy="item_id" comment="Guaranteed first clear rewards" />
+  <field no="7" name="drops" type="ItemStack[]" layout="sheet" uniqueBy="item_id" comment="Weighted drops on completion" />
+  <field no="8" name="tags" type="string[]" layout="sheet" pattern="[a-z]+" uniqueItems="true" />
+  <rules>
+    <unique fields="info.chapter,name" />
+    <sequence field="info.number" start="1" groupBy="info.chapter" />
+    <rowCount min="1" />
+  </rules>
+</table>

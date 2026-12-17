@@ -1,0 +1,9 @@
+{
+  "operations": [
+    {"op": "field.rename", "owner": "ItemStack", "field": "count", "to": "quantity"},
+    {"op": "field.update", "owner": "ItemStack", "field": "count", "set": {"type": "long"}, "convert": true},
+    {"op": "field.add", "owner": "ItemStack", "name": "bonus", "type": "int", "fill": "9"},
+    {"op": "enum.add", "enum": "Rarity", "name": "EPIC", "no": 4},
+    {"op": "rule.add", "table": "Skill", "rule": {"type": "rowCount", "min": 1}}
+  ]
+}

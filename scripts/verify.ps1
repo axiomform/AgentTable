@@ -20,26 +20,26 @@ try {
     Copy-Item -LiteralPath 'examples/GameConfig' -Destination (Join-Path $run.FullName 'Game Config') -Recurse
     Set-Location -LiteralPath $run.CreateSubdirectory('runner').FullName
     $work = '../Game Config'
-    Copy-Item -LiteralPath (Join-Path $root 'tests/ConfigConsumer/agentable.yaml') -Destination $work
     $settings = & $cli -w $work --json workspace show | ConvertFrom-Json
     if ($settings.data.package -cne 'game.config' -or
-        $settings.data.targets.server.jsonOut -ne (Join-Path $run.FullName 'server/Live Data')) {
+        $settings.data.targets.server.jsonOut -ne (Join-Path $run.FullName 'artifacts/server/Live Data')) {
         throw 'Expected YAML paths relative to the workspace.'
     }
-    Copy-Item -LiteralPath (Join-Path $root 'tests/ConfigConsumer/Schemas') -Destination "$work/Stages" -Recurse
-    & $cli -w $work schema create Monster --dir Encounters --field id:int --field level:uint `
-        --field skill_id:int --field reward:ItemStack --field total_exp:ulong
-    & $cli -w $work schema create Skill --dir Encounters --field id:int --field name:string
+    $example = & $cli -w $work --json generate --all-targets | ConvertFrom-Json
+    foreach ($target in 'client', 'server') {
+        $tables = $example.data | Where-Object target -ceq $target
+        if ($tables.Count -ne 5 -or ($tables | Measure-Object rows -Sum).Sum -ne 14) {
+            throw "Expected five example tables with fourteen rows for $target."
+        }
+    }
     $rules = & $cli -w $work --json schema rules | ConvertFrom-Json
     $stageSchema = & $cli -w $work --json schema show Stage | ConvertFrom-Json
+    $next = $stageSchema.data.fields | Where-Object name -eq next_id
     if ($rules.data[0].rules[0].type -cne 'uniqueAcross' -or $stageSchema.data.rules.Count -ne 3 -or
-        $stageSchema.data.fields[9].presence -cne 'optional' -or $stageSchema.data.fields[9].ref -cne 'Stage.id') {
+        $next.presence -cne 'optional' -or $next.ref -cne 'Stage.id') {
         throw 'Expected global rules, table rules and an optional reference.'
     }
-    & $cli -w $work xlsx create --all
-    & $cli -w $work row add Monster --set id=101 --set level=2 --set skill_id=7 `
-        --set reward.item_id=1001 --set total_exp=9007199254740993
-    $edits = '{"operations":[{"op":"add","set":{"id":7,"name":"Echo"}}]}'
+    $edits = '{"operations":[{"op":"add","set":{"id":9,"name":"Frost"}}]}'
     Set-Content -LiteralPath 'Skill changes.json' -Value $edits -Encoding utf8
     $preview = & $cli -w $work --json row apply Skill --file 'Skill changes.json' --dry-run | ConvertFrom-Json
     if (!$preview.data.revision -or $null -ne $preview.data.backup) { throw 'Expected a read-only batch preview.' }
@@ -47,39 +47,29 @@ try {
     if ($applied.data.impact.added -ne 1 -or !(Test-Path -LiteralPath $applied.data.backup)) {
         throw 'Expected a single backed-up skill edit.'
     }
-    & $cli -w $work row add Stage --set id=42 --set next_id=42 --set repeatable=false `
-        --set 'cost={"item_id":1001}' --set 'enemy_ids=[101,102]' `
-        --set 'rewards=[{"item_id":1002,"count":5,"rarity":"RARE"},{"item_id":1001}]' `
-        --set 'info.bonus_ids=["18446744073709551615"]' --set 'tiers=["COMMON","RARE"]' `
-        --set 'drops=[{"item_id":1002,"count":7,"rarity":"RARE"}]' --set 'tags=["first","last"]'
+    & $cli -w $work row add Monster --set id=104 --set name=Frostbat --set level=2 --set skill_id=9 `
+        --set reward.item_id=1001 --set total_exp=9007199254740993
     $update = @('row', 'update', 'Stage', '--key', '42', '--clear', 'next_id',
-        '--set', 'rewards[0].count=7', '--set', 'drops[1].item_id=1001')
+        '--set', 'info.bonus_ids[0]=18446744073709551615', '--set', 'rewards[0].count=7',
+        '--set', 'drops[0].count=7', '--set', 'drops[1].item_id=1001')
     $plan = & $cli -w $work --json @update --dry-run | ConvertFrom-Json
     $saved = & $cli -w $work --json @update --if-match $plan.data.revision | ConvertFrom-Json
-    if ($saved.data.before.next_id -ne 42 -or $saved.data.after.PSObject.Properties['next_id']) {
+    if ($saved.data.before.next_id -ne 43 -or $saved.data.after.PSObject.Properties['next_id']) {
         throw 'Clearing an optional value must remove it from the row.'
     }
 
     $uses = & $cli -w $work --json schema refs ItemStack --field count | ConvertFrom-Json
     if ($uses.data.uses.Count -ne 6) { throw 'Expected six uses of the shared member in two workbooks.' }
-    $schemaBatch = @'
-{"operations":[
-  {"op":"field.rename","owner":"ItemStack","field":"count","to":"quantity"},
-  {"op":"field.update","owner":"ItemStack","field":"count","set":{"type":"long"},"convert":true},
-  {"op":"field.add","owner":"ItemStack","name":"bonus","type":"int","fill":"9"},
-  {"op":"enum.add","enum":"Rarity","name":"EPIC","no":4},
-  {"op":"rule.add","table":"Skill","rule":{"type":"rowCount","min":1}}
-]}
-'@
     $prior = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
-    Set-Content -LiteralPath 'Schema changes.json' -Value $schemaBatch -Encoding utf8
+    Copy-Item -LiteralPath (Join-Path $root 'examples/schema-changes.json') -Destination 'Schema changes.json'
     $schemaPlan = & $cli -w $work --json schema apply --file 'Schema changes.json' --dry-run | ConvertFrom-Json
     $checked = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
     if (Compare-Object $prior $checked -Property Path,Hash) { throw 'Schema preview wrote files.' }
     if (!$schemaPlan.data.planRevision -or $null -ne $schemaPlan.data.backup -or
-        ($schemaPlan.data.tables | Where-Object table -eq Stage).impact.filledCells -ne 5) {
+        ($schemaPlan.data.tables | Where-Object table -eq Stage).impact.filledCells -ne 11) {
         throw 'Expected a verified schema plan without additional array elements.'
     }
+    $schemaBatch = Get-Content -LiteralPath 'Schema changes.json' -Raw
     $schemaSaved = $schemaBatch | & $cli -w $work --json schema apply --stdin --if-match $schemaPlan.data.planRevision | ConvertFrom-Json
     $backupId = $schemaSaved.data.backup.id
     if (!$backupId -or !(Test-Path -LiteralPath (Join-Path $schemaSaved.data.backup.directory 'manifest.json'))) {
@@ -87,8 +77,9 @@ try {
     }
 
     $before = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
-    $count = & $cli -w $work --json row count Monster | ConvertFrom-Json
-    $page = & $cli -w $work --json row list Monster --select 'id,total_exp' --limit 1 --if-match $count.data.revision | ConvertFrom-Json
+    $count = & $cli -w $work --json row count Monster --where skill_id=9 | ConvertFrom-Json
+    $page = & $cli -w $work --json row list Monster --where skill_id=9 --select 'id,total_exp' --limit 1 `
+        --if-match $count.data.revision | ConvertFrom-Json
     if ($count.data.count -ne 1 -or $page.data.hasMore -or $page.data.rows[0].total_exp -isnot [string] -or
         $page.data.rows[0].total_exp -cne '9007199254740993') {
         throw 'Expected one row with an exact 64-bit total.'
@@ -123,6 +114,11 @@ try {
     if (!$restored.data.backup.id) { throw 'Expected restore to back up the replaced files.' }
     foreach ($original in $prior) {
         if ((Get-FileHash -LiteralPath $original.Path).Hash -ne $original.Hash) { throw 'Restore changed source bytes.' }
+    }
+    & $cli -w $work schema create Chest --dir Loot --field id:int --field 'rewards:ItemStack[]:sheet'
+    $created = & $cli -w $work --json xlsx create --all | ConvertFrom-Json
+    if ($created.data.Count -ne 1 -or (Split-Path -Leaf $created.data[0]) -cne 'Chest.xlsx') {
+        throw 'Expected only the new Chest workbook to be created.'
     }
     & $cli -w $work --json validate | ConvertFrom-Json | Out-Null
 }
