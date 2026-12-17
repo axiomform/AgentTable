@@ -4,9 +4,22 @@ using static Agentable.Core.ExportContract;
 
 namespace Agentable.Generator;
 
-internal static class ProtoSchema
+internal sealed class ProtoSchema
 {
     private static readonly Template SchemaTemplate = LoadTemplate();
+    private readonly string package;
+    private readonly object[] options;
+
+    internal ProtoSchema(string package, IReadOnlyDictionary<string, string> options)
+    {
+        WorkspaceSettings.CheckPackage(package);
+        this.package = package;
+        this.options = options.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p =>
+        {
+            WorkspaceSettings.CheckOption(p.Key, p.Value);
+            return new { name = p.Key, value = p.Value.Replace("\\", "\\\\").Replace("\"", "\\\"") };
+        }).ToArray();
+    }
 
     private static Template LoadTemplate()
     {
@@ -19,18 +32,18 @@ internal static class ProtoSchema
         return template;
     }
 
-    internal static string Render(ExportSchema schema, string package) => Render(new
+    internal string Render(ExportSchema schema) => Render(new
     {
-        package, table = true, name = schema.Name, comment = Comment(schema.Comment),
+        package, options, table = true, name = schema.Name, comment = Comment(schema.Comment),
         imports = Imports(schema).Select(t => t.Name).ToArray(),
         definitions = schema.LocalTypes.Select(Definition).ToArray(),
         reserved = schema.Reserved,
         fields = schema.Fields.Select(Member).ToArray()
     });
 
-    internal static string Render(NamedType type, string package) => Render(new
+    internal string Render(NamedType type) => Render(new
     {
-        package, table = false,
+        package, options, table = false,
         imports = type is StructSchema s ? Imports(s.Fields).Select(t => t.Name).ToArray() : [],
         definitions = new[] { Definition(type) }
     });

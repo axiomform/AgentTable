@@ -1,4 +1,4 @@
-using Game.Config;
+using GameSDK.Config;
 using Google.Protobuf;
 
 if (args.Length != 2 || args[1] is not ("client" or "server"))

@@ -144,7 +144,7 @@ public sealed partial class Workspace
     public ExportBatch LoadExports(string? protoOut = null, string? jsonOut = null, string? target = null, bool all = false)
     {
         var selection = SelectExports(target, all, protoOut, jsonOut);
-        return new(Settings.Package, LoadAll(), selection);
+        return new(Settings.Package, Settings.Options, LoadAll(), selection);
     }
 
     private IReadOnlyList<ExportTarget> SelectExports(string? name, bool all, string? protoOut, string? jsonOut)

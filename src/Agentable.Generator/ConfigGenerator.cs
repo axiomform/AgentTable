@@ -9,7 +9,7 @@ public static class ConfigGenerator
 {
     public static IReadOnlyList<GeneratedTable> Generate(ExportBatch batch)
     {
-        WorkspaceSettings.CheckPackage(batch.Package);
+        var renderer = new ProtoSchema(batch.Package, batch.Options);
         List<GeneratedTable> results = [];
         Dictionary<string, OutputDirectory> directories = new(StringComparer.OrdinalIgnoreCase);
         try
@@ -34,9 +34,9 @@ public static class ConfigGenerator
                         Names.CheckTable(type.Name);
                         var file = type.Name + ".proto";
                         dependencies.Add(Path.Combine(proto.DirectoryPath, file));
-                        if (shared.Add(type.Name)) proto.StageProtocol(file, ProtoSchema.Render(type, batch.Package));
+                        if (shared.Add(type.Name)) proto.StageProtocol(file, renderer.Render(type));
                     }
-                    var protocol = proto.StageProtocol(name + ".proto", ProtoSchema.Render(schema, batch.Package));
+                    var protocol = proto.StageProtocol(name + ".proto", renderer.Render(schema));
                     var data = json.Stage(name + ".json", stream => ProtoJson.Write(stream, schema, rows));
                     results.Add(new(name, protocol, data, rows.Count, dependencies.ToArray(), export.Name));
                 }

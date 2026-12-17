@@ -25,7 +25,8 @@ public sealed record OutputDirectories(string ProtoOut, string JsonOut)
     }
 }
 
-public sealed record WorkspaceSettings(string Package, IReadOnlyDictionary<string, OutputDirectories> Targets)
+public sealed record WorkspaceSettings(string Package, IReadOnlyDictionary<string, string> Options,
+    IReadOnlyDictionary<string, OutputDirectories> Targets)
 {
     public const string DefaultPackage = "config";
 
@@ -33,6 +34,14 @@ public sealed record WorkspaceSettings(string Package, IReadOnlyDictionary<strin
     {
         if (!Regex.IsMatch(package, @"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*\z"))
             throw new TableError("PACKAGE", $"Invalid Protobuf package '{package}'");
+    }
+
+    public static void CheckOption(string name, string value)
+    {
+        if (!Regex.IsMatch(name, @"\A[A-Za-z][A-Za-z0-9_]*\z"))
+            throw new TableError("PROTO_OPTION", $"Invalid Protobuf file option name '{name}'");
+        if (string.IsNullOrWhiteSpace(value) || value.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029'))
+            throw new TableError("PROTO_OPTION", $"Protobuf file option '{name}' requires a nonblank single-line string");
     }
 
     public void CheckDirectories(string name, OutputDirectories paths)
@@ -48,7 +57,8 @@ public sealed record WorkspaceSettings(string Package, IReadOnlyDictionary<strin
     }
 }
 
-public sealed record ExportBatch(string Package, IReadOnlyList<TableData> Tables, IReadOnlyList<ExportTarget> Targets);
+public sealed record ExportBatch(string Package, IReadOnlyDictionary<string, string> Options,
+    IReadOnlyList<TableData> Tables, IReadOnlyList<ExportTarget> Targets);
 
 public sealed record ExportTarget(ExportProjection Projection, OutputDirectories Output)
 {

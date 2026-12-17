@@ -10,6 +10,36 @@ namespace Agentable.Tests;
 public sealed class GeneratorTests : TestWorkspace
 {
     [Fact]
+    public void FileOptionsKeepLiteralNamesAndValuesInOrdinalOrder()
+    {
+        File.WriteAllText(Path.Combine(Root, "agentable.yaml"), """
+            options:
+              php_namespace: 'GameSDK\Config'
+              vendor_Name2: '{{ package }}"; option other = "value'
+              go_package: example.org/gamesdk/config;configpb
+            """);
+        var dir = Path.Combine(Root, "out");
+        var item = Assert.Single(ConfigGenerator.Generate(Seed().LoadExports(dir, dir)));
+        var lines = File.ReadAllLines(item.Proto);
+        Assert.Contains("package config;", lines);
+        Assert.Equal([
+            """option go_package = "example.org/gamesdk/config;configpb";""",
+            """option php_namespace = "GameSDK\\Config";""",
+            """option vendor_Name2 = "{{ package }}\"; option other = \"value";"""
+        ], lines.Where(line => line.StartsWith("option ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void InvalidOptionNameInExportBatchFailsBeforeStaging()
+    {
+        var dir = Path.Combine(Root, "out");
+        var batch = Seed().LoadExports(dir, dir);
+        var options = new Dictionary<string, string> { ["bad; option other"] = "value" };
+        Error("PROTO_OPTION", () => ConfigGenerator.Generate(batch with { Options = options }));
+        Assert.False(Directory.Exists(dir));
+    }
+
+    [Fact]
     public void ConflictingEnumSymbolsCannotBePublished()
     {
         File.WriteAllText(Xml, """

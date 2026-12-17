@@ -11,6 +11,7 @@ public sealed class TargetExportTests : CliWorkspace
     private string Server(string file) => Path.Combine(Root, "server", file);
     private void Configure() => File.WriteAllText(Path.Combine(Root, "agentable.yaml"), """
         package: game.config
+        options: { csharp_namespace: GameSDK.Config }
         targets:
           client: {protoOut: client, jsonOut: client}
           server: {protoOut: server, jsonOut: server}
@@ -73,6 +74,9 @@ public sealed class TargetExportTests : CliWorkspace
         Assert.False(File.Exists(Client("Shop.proto")));
         Assert.False(File.Exists(Client("Rate.proto")));
         Assert.True(File.Exists(Server("Shop.json")));
+        foreach (var file in new[] { Client("Item.proto"), Client("Drop.proto"), Server("Item.proto"),
+                     Server("Shop.proto"), Server("Drop.proto"), Server("Rate.proto") })
+            Assert.Contains("option csharp_namespace = \"GameSDK.Config\";", File.ReadAllLines(file));
         Assert.Contains("RATE_HIGH = 1;", File.ReadAllText(Server("Rate.proto")));
         var item = File.ReadAllText(Client("Item.proto"));
         Assert.Contains("package game.config;", item);

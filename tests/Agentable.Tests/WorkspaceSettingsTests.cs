@@ -23,6 +23,7 @@ public sealed class WorkspaceSettingsTests : CliWorkspace
         File.WriteAllText(Path.Combine(sub, "agentable.yaml"), "package: invalid..name");
         var defaults = Invoke(0, "workspace", "show");
         Assert.Equal("config", defaults.GetProperty("package").GetString());
+        Assert.Empty(defaults.GetProperty("options").EnumerateObject());
         Assert.Empty(defaults.GetProperty("targets").EnumerateObject());
         File.WriteAllText(Settings, Config);
         var before = Snapshot();
@@ -42,6 +43,15 @@ public sealed class WorkspaceSettingsTests : CliWorkspace
     [InlineData("package: 2bad", "PACKAGE")]
     [InlineData("package: a\npackage: b", "YAML")]
     [InlineData("package: a\n---\npackage: b", "YAML")]
+    [InlineData("options: GameSDK", "YAML")]
+    [InlineData("options: { csharp_namespace: Game, CSharp_Namespace: Other }", "YAML")]
+    [InlineData("options: { csharp_namespace: [Game] }", "YAML")]
+    [InlineData("options: { csharp_namespace: &ns Game }", "YAML")]
+    [InlineData("options: { 'bad; option other': Game }", "PROTO_OPTION")]
+    [InlineData("options: { 2bad: Game }", "PROTO_OPTION")]
+    [InlineData("options: { csharp_namespace: '' }", "PROTO_OPTION")]
+    [InlineData("options: { csharp_namespace: \"Game\\nOther\" }", "PROTO_OPTION")]
+    [InlineData("targets: { client: { options: {}, protoOut: p, jsonOut: j } }", "YAML")]
     [InlineData("targets: [client, server]", "YAML")]
     [InlineData("package: &p game.config", "YAML")]
     [InlineData("unknown: hello", "YAML")]
@@ -63,6 +73,34 @@ public sealed class WorkspaceSettingsTests : CliWorkspace
         Assert.Equal(code, Invoke(3, "generate", "--all-targets").GetProperty("code").GetString());
         Assert.Empty(Directory.GetDirectories(Root));
         Unchanged(before);
+    }
+
+    [Fact]
+    public void CSharpNamespacePreservesCaseWithoutChangingThePackageOrData()
+    {
+        Seed();
+        var output = Path.Combine(Root, "out");
+        var proto = Path.Combine(output, "Item.proto");
+        var json = Path.Combine(output, "Item.json");
+        File.WriteAllText(Settings, "package: gamesdk");
+        Generate();
+        var original = File.ReadAllText(proto);
+        var data = File.ReadAllBytes(json);
+
+        File.WriteAllText(Settings, "package: gamesdk\noptions:\n  csharp_namespace: GameSDK");
+        var settings = Invoke(0, "workspace", "show");
+        Assert.Equal("gamesdk", settings.GetProperty("package").GetString());
+        Assert.Equal("GameSDK", settings.GetProperty("options").GetProperty("csharp_namespace").GetString());
+        Generate();
+        const string package = "package gamesdk;\n";
+        Assert.Equal(original.Replace(package, package + "\noption csharp_namespace = \"GameSDK\";\n"), File.ReadAllText(proto));
+        Assert.Equal(data, File.ReadAllBytes(json));
+
+        File.WriteAllText(Settings, "package: gamesdk\noptions: {}");
+        Generate();
+        Assert.Equal(original, File.ReadAllText(proto));
+
+        void Generate() => Invoke(0, "generate", "--proto-out", output, "--json-out", output);
     }
 
     [Fact]

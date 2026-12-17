@@ -57,7 +57,7 @@ public sealed partial class CliApp
         RegisterWorkbooks();
         RegisterRows();
         RegisterValidation();
-        var info = new Command("show", "Show the effective package and absolute target directories");
+        var info = new Command("show", "Show the Protobuf package, file options and absolute target directories");
         info.SetAction(p => Print(p, Workspace.ReadSettings(p.GetValue(workspace)!)));
         root.Add(new Command("workspace", "Inspect workspace configuration") { info });
         var proto = new Option<string>("--proto-out") { Description = "Protocol directory (use with --json-out)" };

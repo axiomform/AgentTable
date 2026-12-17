@@ -21,8 +21,10 @@ try {
     Set-Location -LiteralPath $run.CreateSubdirectory('runner').FullName
     $work = '../Game Config'
     $settings = & $cli -w $work --json workspace show | ConvertFrom-Json
-    if ($settings.data.package -cne 'game.config' -or
-        $settings.data.targets.server.jsonOut -ne (Join-Path $run.FullName 'artifacts/server/Live Data')) {
+    if ($settings.data.package -cne 'game.config' -or $settings.data.options.csharp_namespace -cne 'GameSDK.Config') {
+        throw 'Expected the configured Protobuf package and C# namespace.'
+    }
+    if ($settings.data.targets.server.jsonOut -ne (Join-Path $run.FullName 'artifacts/server/Live Data')) {
         throw 'Expected YAML paths relative to the workspace.'
     }
     $example = & $cli -w $work --json generate --all-targets | ConvertFrom-Json

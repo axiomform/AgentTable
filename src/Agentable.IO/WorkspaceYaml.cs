@@ -22,8 +22,9 @@ public static class WorkspaceYaml
 
     public static WorkspaceSettings FromBytes(string root, byte[]? bytes)
     {
+        Dictionary<string, string> options = new(StringComparer.Ordinal);
         Dictionary<string, OutputDirectories> targets = new(StringComparer.Ordinal);
-        var settings = new WorkspaceSettings(WorkspaceSettings.DefaultPackage, targets);
+        var settings = new WorkspaceSettings(WorkspaceSettings.DefaultPackage, options, targets);
         if (bytes == null) return settings;
         var path = Path.Combine(root, "agentable.yaml");
         using var input = new StreamReader(new MemoryStream(bytes, writable: false));
@@ -41,6 +42,15 @@ public static class WorkspaceYaml
                         try { WorkspaceSettings.CheckPackage(package.Value); }
                         catch (TableError ex) { throw At(package, ex.Code, ex.Message); }
                         settings = settings with { Package = package.Value };
+                        break;
+                    case "options":
+                        foreach (var option in Keys(parser))
+                        {
+                            var value = Read<Scalar>(parser);
+                            try { WorkspaceSettings.CheckOption(option.Value, value.Value); }
+                            catch (TableError ex) { throw At(option, ex.Code, ex.Message); }
+                            options.Add(option.Value, value.Value);
+                        }
                         break;
                     case "targets":
                         foreach (var target in Keys(parser))

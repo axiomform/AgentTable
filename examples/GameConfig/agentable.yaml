@@ -1,4 +1,6 @@
 package: game.config
+options:
+  csharp_namespace: GameSDK.Config
 targets:
   client:
     protoOut: ../artifacts/client/Protocol

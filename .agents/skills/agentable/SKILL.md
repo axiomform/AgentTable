@@ -70,10 +70,12 @@ All errors must be resolved together. For multiple cells, pass `{"repairs":[{"lo
 
 ## Workspace settings and generation
 
-Inspect `workspace show` for the global package and absolute output directories. Use the exact names in `data.targets`. An optional `agentable.yaml` at the workspace root declares them. Keep tables and field definitions in XML.
+Inspect `workspace show` for the global Protobuf package, file options and absolute output directories. Use the exact names in `data.targets`. An optional `agentable.yaml` at the workspace root declares them. Keep tables and field definitions in XML.
 
 ```yaml
 package: game.config
+options:
+  csharp_namespace: GameSDK.Config
 targets:
   client:
     protoOut: ../Client/Protocol
@@ -83,7 +85,8 @@ targets:
     jsonOut: ../Server/Data
 ```
 
-- The package defaults to `config` and applies to every protocol. C# tooling infers `Game.Config` from `game.config`. Compile targets independently.
+- The package defaults to `config`. The same package and `options` apply to every table and shared protocol across targets. Compile targets independently.
+- Use native Protobuf option names and single-line string values in `options`. The example sets the C# namespace to `GameSDK.Config` while preserving `game.config` in Protobuf. Omit `csharp_namespace` to infer `Game.Config`. Verify option support with the consumer toolchain.
 - Set `target="client"` or `target="client,server"` on a table or field, including struct members. Omitting it inherits all enclosing targets, including newly added ones. Review unrestricted data before adding an export destination. The key must reach every target of its table. Shared types follow visible references. Enumerations remain complete.
 - Check `schema show` and `schema types` for declared `targets`. A null list means inherited visibility. Row queries read complete data. Target-only changes leave the workbook layout unchanged. Run `schema validate` and workspace-wide `validate --all-errors` before generation.
 - For one configured target, run `agentable -w $work --json generate --target client`. To redirect that build, supply both `--proto-out` and `--json-out`. Use `generate --all-targets` only when all configured destinations are intended. Without configured targets use `agentable -w $work --json generate --proto-out ./Protocol --json-out ./Data`.

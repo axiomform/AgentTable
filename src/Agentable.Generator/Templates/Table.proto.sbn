@@ -4,6 +4,8 @@ package {{ package }};
 
 {{ for dependency in imports }}import "{{ dependency }}.proto";
 {{ end }}{{ if imports.size > 0 }}
+{{ end }}{{ for option in options }}option {{ option.name }} = "{{ option.value }}";
+{{ end }}{{ if options.size > 0 }}
 {{ end }}{{ if table }}{{ if comment }}// {{ comment }}
 {{ end }}message {{ name }}Row {
 {{ end }}{{ for definition in definitions }}{{ pad = definition.indent }}{{ if definition.comment }}{{ pad }}// {{ definition.comment }}
