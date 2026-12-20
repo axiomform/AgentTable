@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<table name="Language" index="key" kind="localizationSource" locale="en" display="source">
+  <field no="1" name="key" type="string" maxLength="64" pattern="[a-z][a-z0-9_]*(\.[a-z0-9_]+)+" />
+  <field no="2" name="source" type="string" />
+  <field no="3" name="context" type="string" presence="optional" comment="Usage notes for translators" />
+  <field no="4" name="standalone" type="bool" presence="optional" target="client" comment="Include keys used directly by the client UI" />
+</table>

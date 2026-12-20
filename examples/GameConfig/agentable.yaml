@@ -1,10 +1,15 @@
 package: game.config
 options:
   csharp_namespace: GameSDK.Config
+localization:
+  locales:
+    zh-Hans: {enabled: true}
 targets:
   client:
     protoOut: ../artifacts/client/Protocol
     jsonOut: ../artifacts/client/Data
+    localization: all
   server:
     protoOut: ../artifacts/server/Protocol
     jsonOut: ../artifacts/server/Live Data
+    localization: source

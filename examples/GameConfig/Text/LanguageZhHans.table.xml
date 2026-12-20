@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<table name="LanguageZhHans" index="key" kind="localizationTranslation" locale="zh-Hans">
+  <field no="1" name="key" type="string" ref="Language.key" />
+  <field no="2" name="text" type="string" />
+  <field no="3" name="source_revision" type="string" presence="optional" comment="Source revision recorded by text apply" />
+  <field no="4" name="confirmation" type="string" presence="optional" comment="Translation confirmation recorded by text apply" />
+</table>

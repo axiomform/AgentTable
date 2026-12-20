@@ -1,6 +1,22 @@
 #requires -Version 7.3
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+
+function Assert-ExampleExport([object[]]$Outputs, [int]$RowCount) {
+    foreach ($target in 'client', 'server') {
+        $files = $Outputs | Where-Object target -ceq $target
+        $tables = $files | Where-Object table -cne 'Localization'
+        if ($tables.Count -ne 5 -or ($tables | Measure-Object rows -Sum).Sum -ne $RowCount) {
+            throw "Expected five business tables with $RowCount rows for $target."
+        }
+        $bundles = $files | Where-Object table -ceq 'Localization'
+        $locales = if ($target -ceq 'client') { 'en,zh-Hans' } else { 'en' }
+        if (($bundles.locale -join ',') -cne $locales -or @($bundles.proto | Sort-Object -Unique).Count -ne 1) {
+            throw "Expected $locales bundles sharing one protocol for $target."
+        }
+    }
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $run = [IO.Directory]::CreateTempSubdirectory('agentable-verify-')
 Push-Location -LiteralPath $root
@@ -28,11 +44,28 @@ try {
         throw 'Expected YAML paths relative to the workspace.'
     }
     $example = & $cli -w $work --json generate --all-targets | ConvertFrom-Json
-    foreach ($target in 'client', 'server') {
-        $tables = $example.data | Where-Object target -ceq $target
-        if ($tables.Count -ne 5 -or ($tables | Measure-Object rows -Sum).Sum -ne 14) {
-            throw "Expected five example tables with fourteen rows for $target."
-        }
+    Assert-ExampleExport $example.data 14
+    $coverage = & $cli -w $work --json text validate --enabled | ConvertFrom-Json
+    if ($coverage.data.locales.Count -ne 1 -or $coverage.data.locales[0].locale -cne 'zh-Hans' -or
+        $coverage.data.locales[0].rows -ne 9) {
+        throw 'Expected nine confirmed Simplified Chinese translations.'
+    }
+    $stage = & $cli -w $work --json row get Stage --key 42 --resolve --locale zh-Hans `
+        --select 'next_id,enemy_ids[0],rewards[0].item_id,drops[0].item_id' | ConvertFrom-Json
+    $resolved = $stage.data.resolved
+    if ($stage.data.values.'rewards[0].item_id' -ne 1002 -or $resolved.'enemy_ids[0]'.display -cne 'Echo Bat' -or
+        $resolved.next_id.source -cne 'Cinder Den' -or $resolved.'rewards[0].item_id'.textKey -cne 'item.medium_potion.name' -or
+        $resolved.'drops[0].item_id'.translations.'zh-Hans'.text -cne '中型生命药水') {
+        throw 'Expected stored IDs, literal names and localized displays across both array layouts.'
+    }
+    $translation = @('text', 'apply', '--locale', 'zh-Hans', '--file', (Join-Path $root 'examples/translation-changes.json'))
+    $preview = & $cli -w $work --json @translation --dry-run | ConvertFrom-Json
+    if (!$preview.data.revision -or $preview.data.backup -or $preview.data.impact.updated -ne 1) {
+        throw 'Expected a read-only translation preview.'
+    }
+    $saved = & $cli -w $work --json @translation --if-match $preview.data.revision | ConvertFrom-Json
+    if ($saved.data.changes[0].after.status -cne 'Current' -or !(Test-Path -LiteralPath $saved.data.backup)) {
+        throw 'Expected a confirmed translation with a backup.'
     }
     $rules = & $cli -w $work --json schema rules | ConvertFrom-Json
     $stageSchema = & $cli -w $work --json schema show Stage | ConvertFrom-Json
@@ -87,7 +120,7 @@ try {
         throw 'Expected one row with an exact 64-bit total.'
     }
     $validation = & $cli -w $work --json validate --all-errors --max-errors 100 | ConvertFrom-Json
-    if (!$validation.success -or $validation.data.Count -ne 5) { throw 'Expected five validated tables.' }
+    if (!$validation.success -or $validation.data.Count -ne 7) { throw 'Expected five tables and two catalogs.' }
     $stage = & $cli -w $work --json validate --table Stage | ConvertFrom-Json
     if ($stage.data.Count -ne 1 -or $stage.data[0].table -cne 'Stage') { throw 'Expected only Stage.' }
     & $cli -w $work generate --target client --proto-out preview/protocol --json-out preview/data
@@ -95,7 +128,7 @@ try {
         throw 'Expected CLI paths relative to the runner.'
     }
     $outputs = & $cli -w $work --json generate --all-targets | ConvertFrom-Json
-    if ($outputs.data.Count -ne 10) { throw 'Expected five tables for each target.' }
+    Assert-ExampleExport $outputs.data 16
     $after = Get-ChildItem -LiteralPath $work -File -Recurse -Force | Get-FileHash
     if (Compare-Object $before $after -Property Path,Hash) { throw 'Validation or generation changed the workspace.' }
     if (Test-Path -LiteralPath "$work/AGENTS.md") { throw 'Unexpected workspace instructions.' }

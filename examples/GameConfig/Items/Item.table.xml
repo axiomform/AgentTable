@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<table name="Item" index="id" comment="Item configuration">
+<table name="Item" index="id" comment="Item configuration" display="name_key">
   <field no="1" name="id" type="int" min="1" comment="Item ID" />
-  <field no="2" name="name" type="string" unique="true" maxLength="64" comment="Item name" />
-  <field no="3" name="description" type="string" default="" comment="Item description" />
+  <field no="2" name="name_key" type="string" unique="true" comment="Item name key" ref="Language.key" sourceMaxLength="64" target="client" />
+  <field no="3" name="description_key" type="string" comment="Item description key" presence="optional" ref="Language.key" target="client" />
   <field no="4" name="quality" type="int" min="1" max="5" comment="Quality" />
   <field no="5" name="max_stack" type="int" min="1" default="1" comment="Maximum stack size" />
   <field no="6" name="sell_price" type="long" min="0" default="0" comment="Sell price" />

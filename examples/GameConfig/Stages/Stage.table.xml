@@ -1,4 +1,4 @@
-<table name="Stage" index="id">
+<table name="Stage" index="id" display="name_key">
   <struct name="Info">
     <field no="3" name="chapter" type="uint" min="1" />
     <field no="4" name="number" type="uint" min="1" comment="Stage number within the chapter" />
@@ -10,7 +10,7 @@
     <value no="1" name="BOSS" />
   </enum>
   <field no="1" name="id" type="int" min="1" />
-  <field no="12" name="name" type="string" minLength="1" maxLength="64" />
+  <field no="12" name="name_key" type="string" ref="Language.key" sourceMaxLength="64" />
   <field no="5" name="info" type="Info" />
   <field no="10" name="next_id" type="int" presence="optional" ref="Stage.id" />
   <field no="11" name="repeatable" type="bool" presence="optional" />
@@ -22,7 +22,7 @@
   <field no="7" name="drops" type="ItemStack[]" layout="sheet" uniqueBy="item_id" comment="Weighted drops on completion" />
   <field no="8" name="tags" type="string[]" layout="sheet" pattern="[a-z]+" uniqueItems="true" />
   <rules>
-    <unique fields="info.chapter,name" />
+    <unique fields="info.chapter,name_key" />
     <sequence field="info.number" start="1" groupBy="info.chapter" />
     <rowCount min="1" />
   </rules>
