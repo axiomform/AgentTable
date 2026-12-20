@@ -8,11 +8,11 @@ Run the optional [benchmark harness](../tests/Agentable.Benchmarks/Program.cs) f
 dotnet run --project tests/Agentable.Benchmarks -c Release -- all 3
 ```
 
-The first argument selects `small`, `medium`, `large`, `many` or `all`. The second is a positive repetition count. The defaults are `all` and 3. Use `small 1` for a quick check of the harness.
+The first argument selects `small`, `medium`, `large`, `many`, `localization` or `all`. The second is a positive repetition count. The defaults are `all` and 3. Use `small 1` for a quick check of the harness.
 
 ## Measurement method
 
-Each scenario creates a temporary workspace with all eight scalar types. Each repetition launches a fresh CLI process for each operation.
+The four scalar scenarios create temporary workspaces with all eight scalar types. Each repetition launches a fresh CLI process for each operation.
 
 | Operation | Work included in the measurement |
 |---|---|
@@ -24,6 +24,20 @@ Each scenario creates a temporary workspace with all eight scalar types. Each re
 Each CSV row records the scenario, table count, rows per table, columns, operation, run number, elapsed milliseconds and peak working set in MiB. Timings include process startup and file I/O. The harness samples the process's peak working set every 20 ms.
 
 Input creation, result checks and restoration occur outside the timings. The harness verifies table and row counts, checks the reported edits and compares the backup hash with the original. It restores the first workbook after each write and removes the temporary workspace after each scenario.
+
+## Localization on 2026-12-20
+
+Run `dotnet run --project tests/Agentable.Benchmarks -c Release -- localization 3`. The [fixture](../tests/Agentable.Benchmarks/LocalizationBenchmark.cs) uses 1,000 quests with three references per row, 1,000 source entries and three translation workbooks. Each child process calls the CLI entry point with an attached .NET metrics listener. The additional CSV column `sourceOpens` counts source XLSX loads through the workbook reader. It excludes dependency hash checks and in-memory verification. The scalar scenarios leave that column empty.
+
+The table gives median elapsed time and highest sampled peak working set across three Windows runs of CLI commit `c1ae0f5` with .NET SDK 10.0.401. The harness checks open counts on every run and restores the original translation bytes between runs.
+
+| Operation | Median | Peak MiB | Source workbooks opened |
+|---|---:|---:|---:|
+| Resolve 10 quests in Simplified Chinese | 1.17 s | 104.0 | 3 |
+| Resolve 1,000 quests in Simplified Chinese | 1.20 s | 108.5 | 3 |
+| Summarize three translation locales | 1.21 s | 109.9 | 4 |
+| Confirm 100 German translations | 1.39 s | 112.0 | 2 |
+| Generate quests and four language bundles | 1.37 s | 110.8 | 5 |
 
 ## Windows baseline on 2026-12-16
 

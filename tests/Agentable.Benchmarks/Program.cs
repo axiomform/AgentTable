@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -7,25 +8,46 @@ using Agentable.Cli;
 using ClosedXML.Excel;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+if (args is ["--measure-opens", .. var commandLine])
+{
+    long opens = 0;
+    using var listener = new MeterListener();
+    listener.InstrumentPublished = (instrument, receiver) =>
+    {
+        if (instrument.Meter.Name == "Agentable.IO" && instrument.Name == "agentable.workbook.opens")
+            receiver.EnableMeasurementEvents(instrument);
+    };
+    listener.SetMeasurementEventCallback<long>((_, count, _, _) => opens += count);
+    listener.Start();
+    Environment.ExitCode = CliApp.Run(commandLine, Console.Out, Console.Error);
+    Console.Error.WriteLine(opens);
+    return;
+}
 var scenarios = new (string Name, int Tables, int Rows, int Columns)[]
 {
     ("small", 1, 1_000, 20),
     ("medium", 1, 10_000, 30),
     ("large", 1, 100_000, 30),
-    ("many", 100, 100, 20)
+    ("many", 100, 100, 20),
+    ("localization", 5, 1_000, 4)
 };
 var selected = args.ElementAtOrDefault(0) ?? "all";
 var repeats = args.Length > 1 ? int.Parse(args[1]) : 3;
 if (args.Length > 2 || repeats < 1 || selected != "all" && !scenarios.Any(s => s.Name == selected))
-    throw new ArgumentException("Expected [all|small|medium|large|many] [positive repetition count].");
+    throw new ArgumentException("Expected [all|small|medium|large|many|localization] [positive repetition count].");
 
-Console.WriteLine("scenario,tables,rowsPerTable,columns,operation,run,milliseconds,peakMiB");
+Console.WriteLine("scenario,tables,rowsPerTable,columns,operation,run,milliseconds,peakMiB,sourceOpens");
 foreach (var scenario in scenarios.Where(s => selected == "all" || selected == s.Name))
 {
     var root = Directory.CreateTempSubdirectory("agentable-benchmark-");
     try
     {
         var workspace = root.CreateSubdirectory("config").FullName;
+        if (scenario.Name == "localization")
+        {
+            LocalizationBenchmark.Run(workspace, scenario.Rows, repeats, Measure);
+            continue;
+        }
         Seed(workspace, scenario.Tables, scenario.Rows, scenario.Columns);
         var path = Path.Combine(workspace, "Table1.xlsx");
         var originalHash = Hash(path);
@@ -64,15 +86,22 @@ foreach (var scenario in scenarios.Where(s => selected == "all" || selected == s
                 throw new InvalidDataException("Unexpected table or row count.");
         }
 
-        JsonElement Measure(string operation, int run, string[] command)
+        JsonElement Measure(string operation, int run, string[] command, int? expectedOpens = null)
         {
             var start = new ProcessStartInfo("dotnet")
             {
                 WorkingDirectory = root.FullName,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
-                ArgumentList = { typeof(CliApp).Assembly.Location, "-w", "config", "--json" }
+                RedirectStandardError = expectedOpens != null
             };
+            if (expectedOpens != null)
+            {
+                start.ArgumentList.Add(typeof(LocalizationBenchmark).Assembly.Location);
+                start.ArgumentList.Add("--measure-opens");
+            }
+            else start.ArgumentList.Add(typeof(CliApp).Assembly.Location);
+            foreach (var token in new[] { "-w", "config", "--json" }) start.ArgumentList.Add(token);
             foreach (var token in command) start.ArgumentList.Add(token);
             var timer = Stopwatch.StartNew();
             using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the CLI.");
@@ -89,8 +118,11 @@ foreach (var scenario in scenarios.Where(s => selected == "all" || selected == s
             if (process.ExitCode != 0 || peak == 0)
                 throw new InvalidOperationException($"Measurement failed for {operation} (exit {process.ExitCode}). {output}");
             var data = JsonSerializer.Deserialize<JsonElement>(output).GetProperty("data");
+            var opens = expectedOpens == null ? "" : process.StandardError.ReadToEnd().Trim();
+            if (expectedOpens != null && opens != expectedOpens.ToString())
+                throw new InvalidDataException($"Expected {expectedOpens} workbook opens for {operation}, received {opens}.");
             Console.WriteLine($"{scenario.Name},{scenario.Tables},{scenario.Rows},{scenario.Columns},{operation}," +
-                $"{run},{timer.Elapsed.TotalMilliseconds:F1},{peak / 1048576d:F1}");
+                $"{run},{timer.Elapsed.TotalMilliseconds:F1},{peak / 1048576d:F1},{opens}");
             return data;
         }
     }
