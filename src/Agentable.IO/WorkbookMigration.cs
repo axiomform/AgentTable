@@ -21,6 +21,11 @@ public sealed partial class Workbook
 
     private PreparedMigration BuildMigration(Migration request, Relations? relations, bool recoverIntegerText)
     {
+        if (request.Convert.Concat(request.Fill.Keys).Concat(request.Rename.Keys).Concat(request.Rename.Values)
+            .Concat(request.Drop).FirstOrDefault(schema.IsEvidence) is { } evidence)
+            throw new TableError("TRANSLATION_EVIDENCE", "Cannot migrate translation evidence directly", path, field: evidence);
+        if (schema.Kind != null && request.Rekey)
+            throw new TableError("LOCALIZATION_SCHEMA", "Cannot rekey a catalog", path);
         if (request.Relayout.Length != 0)
             return MoveArrays(ArrayRelayout.Prepare(Layout, schema, request), relations);
         var plan = Layout.Plan(schema, request);

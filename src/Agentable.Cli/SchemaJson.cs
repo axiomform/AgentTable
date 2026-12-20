@@ -77,7 +77,7 @@ internal sealed class SchemaJson
             if (!rule && !FieldEdit.Attributes.Contains(key)) throw Invalid($"Unknown field attribute '{key}'");
             result[key] = key switch
             {
-                "minItems" or "maxItems" or "minLength" or "maxLength" => Numeric(),
+                "minItems" or "maxItems" or "minLength" or "maxLength" or "sourceMaxLength" => Numeric(),
                 "min" or "max" when rule => Numeric(),
                 "unique" or "uniqueItems" => Boolean(key, value) ? "true" : "false",
                 _ => Text(key)
@@ -159,6 +159,20 @@ internal sealed class SchemaJson
     private SchemaEdit[] Parse()
     {
         var op = Text("op");
+        if (op == "table.update")
+        {
+            var table = Text("table");
+            string? display = null;
+            if (members.ContainsKey("set"))
+            {
+                var set = Object("set");
+                display = set.Text("display");
+                set.Finish();
+            }
+            else if (Unset() is not ["display"]) throw Invalid("Set or unset only display");
+            Finish();
+            return [new DisplayEdit(table, display)];
+        }
         if (op == "table.rekey")
         {
             var edit = new RekeyEdit(Text("table"), Text("field"));

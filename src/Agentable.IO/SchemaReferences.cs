@@ -43,6 +43,7 @@ public sealed partial class SchemaDocuments
         foreach (var (owner, node) in definitions)
         {
             if (node.Attribute("index") is { } index) Paths(index, node, owner.Table);
+            if (node.Attribute("display") is { } display) Paths(display, node, owner.Table);
             foreach (var field in node.Elements("field"))
             {
                 if (field.Attribute("ref") is { } reference) Reference(reference);

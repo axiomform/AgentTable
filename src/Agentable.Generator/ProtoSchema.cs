@@ -48,6 +48,19 @@ internal sealed class ProtoSchema
         definitions = new[] { Definition(type) }
     });
 
+    internal string RenderLocalization()
+    {
+        var text = new ScalarFieldType(ScalarType.String);
+        var entry = new StructSchema("LocalizedText", [new(1, "key", text), new(2, "text", text)], [], null, true);
+        var bundle = new StructSchema("LocalizationBundle",
+            [new(1, "locale", text), new(2, "rows", new ArrayFieldType(entry))], [], null, true);
+        return Render(new
+        {
+            package, options, table = false, imports = Array.Empty<string>(),
+            definitions = new[] { Definition(entry), Definition(bundle) }
+        });
+    }
+
     private static string Render(object model) =>
         SchemaTemplate.Render(model).ReplaceLineEndings("\n").TrimEnd() + "\n";
 

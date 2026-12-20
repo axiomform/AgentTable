@@ -1,9 +1,13 @@
 using System.Text.RegularExpressions;
+using System.Text.Json.Serialization;
 
 namespace Agentable.Core;
 
 public sealed record OutputDirectories(string ProtoOut, string JsonOut)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Localization { get; init; }
+
     public static string Resolve(string value, string root)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Any(char.IsControl) ||
@@ -25,10 +29,15 @@ public sealed record OutputDirectories(string ProtoOut, string JsonOut)
     }
 }
 
+public sealed record LocalePolicy(bool Enabled);
+public sealed record LocalizationSettings(IReadOnlyDictionary<string, LocalePolicy> Locales);
+
 public sealed record WorkspaceSettings(string Package, IReadOnlyDictionary<string, string> Options,
     IReadOnlyDictionary<string, OutputDirectories> Targets)
 {
     public const string DefaultPackage = "config";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LocalizationSettings? Localization { get; init; }
 
     public static void CheckPackage(string package)
     {
@@ -63,7 +72,11 @@ public sealed record ExportBatch(string Package, IReadOnlyDictionary<string, str
 public sealed record ExportTarget(ExportProjection Projection, OutputDirectories Output)
 {
     public string? Name => Projection.Target;
+    public IReadOnlyList<LanguageBundle> Bundles { get; init; } = [];
 }
+
+public sealed record LocalizedText(string Key, string Text);
+public sealed record LanguageBundle(string Locale, IReadOnlyList<LocalizedText> Rows);
 
 public sealed record ExportSchema(string Name, string? Comment, IReadOnlyList<Reserved> Reserved,
     IReadOnlyList<Field> Fields, IReadOnlyList<NamedType> LocalTypes);
@@ -77,6 +90,7 @@ public sealed class ExportProjection(string? target)
 
     public ExportSchema? Project(TableSchema table)
     {
+        if (table.Kind != null) return null;
         if (target == null) return new(table.Name, table.Comment, table.Reserved, table.Fields, table.LocalTypes);
         if (table.Targets != null && !table.Targets.Contains(target)) return null;
         if (schemas.TryGetValue(table, out var schema)) return schema;

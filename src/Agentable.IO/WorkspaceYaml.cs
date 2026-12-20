@@ -7,8 +7,11 @@ namespace Agentable.IO;
 
 public static class WorkspaceYaml
 {
-    public static WorkspaceSettings Load(string root)
+    public static WorkspaceSettings Load(string root) => Load(root, out _);
+
+    public static WorkspaceSettings Load(string root, out byte[] hash)
     {
+        hash = [];
         var path = Path.Combine(root, "agentable.yaml");
         try
         {
@@ -17,7 +20,9 @@ public static class WorkspaceYaml
                 throw new TableError("YAML", "Expected a regular workspace configuration file", path);
         }
         catch (FileNotFoundException) { return FromBytes(root, null); }
-        return FromBytes(root, File.ReadAllBytes(path));
+        var bytes = File.ReadAllBytes(path);
+        hash = System.Security.Cryptography.SHA256.HashData(bytes);
+        return FromBytes(root, bytes);
     }
 
     public static WorkspaceSettings FromBytes(string root, byte[]? bytes)
@@ -52,6 +57,26 @@ public static class WorkspaceYaml
                             options.Add(option.Value, value.Value);
                         }
                         break;
+                    case "localization":
+                        Dictionary<string, LocalePolicy> locales = [];
+                        foreach (var section in Keys(parser))
+                        {
+                            if (section.Value != "locales") throw At(section, "YAML", "Expected locales");
+                            foreach (var locale in Keys(parser))
+                            {
+                                if (!CatalogSchema.ValidLocale(locale.Value)) throw At(locale, "LOCALE", $"Invalid locale '{locale.Value}'");
+                                foreach (var entry in Keys(parser))
+                                {
+                                    if (entry.Value != "enabled") throw At(entry, "YAML", "Expected enabled");
+                                    var value = Read<Scalar>(parser);
+                                    if (value.Value is not ("true" or "false")) throw At(value, "YAML", "Expected true or false");
+                                    locales.Add(locale.Value, new(value.Value == "true"));
+                                }
+                                if (!locales.ContainsKey(locale.Value)) throw At(locale, "YAML", $"Missing enabled for {locale.Value}");
+                            }
+                        }
+                        settings = settings with { Localization = new(locales) };
+                        break;
                     case "targets":
                         foreach (var target in Keys(parser))
                         {
@@ -83,9 +108,16 @@ public static class WorkspaceYaml
 
     private static OutputDirectories ReadOutput(IParser parser, Scalar target, string root)
     {
-        string? proto = null, json = null;
+        string? proto = null, json = null, mode = null;
         foreach (var option in Keys(parser))
         {
+            if (option.Value == "localization")
+            {
+                mode = Read<Scalar>(parser).Value;
+                if (mode is not ("all" or "source" or "none"))
+                    throw At(option, "LOCALIZATION_TARGET", $"Invalid localization mode for target '{target.Value}'");
+                continue;
+            }
             if (option.Value is not ("protoOut" or "jsonOut"))
                 throw At(option, "YAML", $"Unknown target property '{option.Value}'");
             var directory = Read<Scalar>(parser);
@@ -98,7 +130,7 @@ public static class WorkspaceYaml
         }
         if (proto == null || json == null)
             throw At(target, "YAML", $"Target '{target.Value}' requires both protoOut and jsonOut");
-        return new(proto, json);
+        return new(proto, json) { Localization = mode };
     }
 
     // Only consume the fixed mapping structure and literal strings. Never resolve aliases or application tags.

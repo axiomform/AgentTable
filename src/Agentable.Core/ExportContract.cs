@@ -5,6 +5,9 @@ namespace Agentable.Core;
 // Schema previews and production generation use the same target-specific symbols.
 public static class ExportContract
 {
+    public static IReadOnlyList<string> LocalizationSymbols { get; } =
+        ["LocalizedText", "LocalizationBundle", "LocalizationReflection"];
+
     public static IEnumerable<NamedType> Imports(IEnumerable<Field> fields) =>
         fields.Select(f => f.ElementType).OfType<NamedType>().Where(t => t.Shared)
             .DistinctBy(t => t.Name).OrderBy(t => t.Name, StringComparer.Ordinal);
@@ -29,9 +32,10 @@ public static class ExportContract
         JsonNamingPolicy.SnakeCaseUpper.ConvertName(type.Name) + "_" + name;
 
     // Enum constants share the surrounding message or package scope in proto3.
-    public static void CheckSymbols(IEnumerable<ExportSchema> schemas)
+    public static void CheckSymbols(IEnumerable<ExportSchema> schemas, bool localization = false)
     {
         HashSet<string> package = new(StringComparer.OrdinalIgnoreCase);
+        if (localization) package.UnionWith(LocalizationSymbols);
         Dictionary<string, NamedType> shared = new(StringComparer.OrdinalIgnoreCase);
         foreach (var schema in schemas)
         {

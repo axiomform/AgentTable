@@ -56,6 +56,7 @@ public sealed partial class CliApp
         RegisterSchemas();
         RegisterWorkbooks();
         RegisterRows();
+        RegisterText();
         RegisterValidation();
         var info = new Command("show", "Show the Protobuf package, file options and absolute target directories");
         info.SetAction(p => Print(p, Workspace.ReadSettings(p.GetValue(workspace)!)));
@@ -207,12 +208,12 @@ public sealed partial class CliApp
             ws.CreateSchema(p.GetValue(name)!, p.GetValue(dir) ?? ".", p.GetValue(index) ?? "id",
                 p.GetValue(field) ?? []).Xml);
         Bind(group, new("list", "List discovered tables"), (ws, _) =>
-            ws.Tables.Select(t => new { t.Schema.Name, t.Schema.Index, t.Schema.Targets, t.Xml, t.Xlsx, exists = File.Exists(t.Xlsx) }));
+            ws.Tables.Select(t => DescribeTable(t.Schema, new { t.Schema.Name, t.Schema.Index, t.Schema.Targets, t.Xml, t.Xlsx, exists = File.Exists(t.Xlsx) })));
         Bind(group, new("show", "Show fields and constraints") { name }, (ws, p) =>
         {
             var source = ws.Find(p.GetValue(name)!);
             var schema = source.Schema;
-            return new
+            return DescribeTable(schema, new
             {
                 schema.Name,
                 schema.Index,
@@ -227,7 +228,7 @@ public sealed partial class CliApp
                     c.Name, c.Binding.NumberPath, type = c.Field.TypeName,
                     sheet = DetailSchema.Sheet(c.Name), header = DetailSchema.Header(c.Name)
                 })
-            };
+            });
         });
         Bind(group, new("types", "List shared struct and enum definitions"), (ws, _) => ws.SharedTypes.Select(DescribeType));
         Bind(group, new("rules", "List workspace-wide rules"), (ws, _) => ws.Rules.Select(file => new
@@ -243,14 +244,31 @@ public sealed partial class CliApp
         RegisterSchemaChanges(group);
     }
 
-    private static object DescribeField(Field f) => new
+    private static object DescribeTable(TableSchema schema, object data)
     {
-        f.No, f.Name, type = f.TypeName, f.JsonName, f.Comment, f.Default, f.Min, f.Max,
-        presence = f.Type is StructSchema or ArrayFieldType ? null : f.Presence.ToString().ToLowerInvariant(),
-        f.MinLength, f.MaxLength, f.Pattern, f.Unique, f.MinItems, f.MaxItems, f.UniqueItems,
-        uniqueBy = f.UniqueBy?.Names, @ref = f.Ref?.ToString(), f.Targets,
-        layout = f.Type is ArrayFieldType ? (f.Layout ?? ArrayLayout.Columns).ToString().ToLowerInvariant() : null
-    };
+        if (schema.Kind == null && schema.Display == null) return data;
+        var result = JsonSerializer.SerializeToNode(data, Json)!;
+        result["kind"] = schema.Kind;
+        result["locale"] = schema.Locale;
+        result["display"] = schema.Display;
+        return result;
+    }
+
+    private static object DescribeField(Field f)
+    {
+        var data = new
+        {
+            f.No, f.Name, type = f.TypeName, f.JsonName, f.Comment, f.Default, f.Min, f.Max,
+            presence = f.Type is StructSchema or ArrayFieldType ? null : f.Presence.ToString().ToLowerInvariant(),
+            f.MinLength, f.MaxLength, f.Pattern, f.Unique, f.MinItems, f.MaxItems, f.UniqueItems,
+            uniqueBy = f.UniqueBy?.Names, @ref = f.Ref?.ToString(), f.Targets,
+            layout = f.Type is ArrayFieldType ? (f.Layout ?? ArrayLayout.Columns).ToString().ToLowerInvariant() : null
+        };
+        if (f.SourceMaxLength == null) return data;
+        var result = JsonSerializer.SerializeToNode(data, Json)!;
+        result["sourceMaxLength"] = f.SourceMaxLength;
+        return result;
+    }
 
     private static object DescribeRule(TableRule rule, int index, string digest) => rule switch
     {
@@ -312,6 +330,10 @@ public sealed partial class CliApp
             Selection(ws, p).Select(t => new { t.Schema.Name, diff = DescribeDiff(ws.Diff(t.Schema.Name)) }).ToArray());
 
         var target = new Argument<string>("table");
+        var locale = Required("--locale", "Requested review language");
+        var directory = Required("--out", "Separate review directory outside the workspace and generated outputs");
+        Bind(group, new("preview", "Write a separate workbook with resolved references") { target, locale, directory },
+            (ws, p) => ws.Preview(p.GetValue(target)!, p.GetValue(locale)!, p.GetValue(directory)!));
         var add = Many("--add", "Name of the column to add");
         var drop = Many("--drop", "Name of the column to remove along with its data");
         var rename = Many("--rename", "Rename a field with old=new and keep its field number");

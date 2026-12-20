@@ -22,6 +22,13 @@ public sealed partial class SchemaDocuments
     private void EditField(FieldEdit edit)
     {
         var owner = Owner(edit.Owner);
+        if (edit.Action == SchemaAction.Rename && owner.Attribute("kind") != null &&
+            (HasRole(edit.Name) || HasRole(edit.To)))
+            throw Invalid("Cannot repurpose a catalog field through a rename");
+
+        bool HasRole(string? name) => (string?)owner.Attribute("kind") == "localizationSource"
+            ? name is "key" or "source" or "context" or "standalone"
+            : name is "key" or "text" or "source_revision" or "confirmation";
         if (owner.Name == "enum") throw Invalid("An enum cannot declare fields");
         Names.CheckField(edit.Name);
         var added = edit.Action == SchemaAction.Add;

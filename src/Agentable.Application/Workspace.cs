@@ -21,9 +21,12 @@ public sealed partial class Workspace
     public IReadOnlyList<string> RuleKeys(string xml) => schemas.RuleKeys(xml);
     private readonly SchemaXml schemas;
     private readonly Dictionary<string, ExportTarget> exports;
+    private TableSource? catalog;
+    private readonly Dictionary<string, TableSource> translations = [];
     public WorkspaceSettings Settings { get; }
     public IReadOnlyList<NamedType> SharedTypes => schemas.SharedNames.Select(schemas.ResolveShared).ToArray();
     private readonly string root;
+    private readonly byte[] policyHash = [];
     private string Backups => Path.Combine(root, ".agentable", "backups");
 
     public Workspace(string directory) : this(directory, null) { }
@@ -31,8 +34,9 @@ public sealed partial class Workspace
     private Workspace(string directory, ValidationErrors? errors, string? selected = null,
         IReadOnlyDictionary<string, byte[]>? declarations = null, WorkspaceSettings? settings = null)
     {
-        root = Path.GetFullPath(directory);
-        Settings = settings ?? ReadSettings(root);
+        root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        if (!Directory.Exists(root)) throw new TableError("WORKSPACE", "Workspace directory does not exist", root);
+        Settings = settings ?? WorkspaceYaml.Load(root, out policyHash);
         SchemaTransaction.RequireReady(root);
         exports = Settings.Targets.ToDictionary(p => p.Key, p => new ExportTarget(new(p.Key), p.Value));
         var files = (declarations?.Keys ?? Discover(root)).Order(StringComparer.Ordinal).ToArray();
@@ -71,8 +75,41 @@ public sealed partial class Workspace
                 !Attempt(reference.File, () => reference.Validate(Lookup, field)))
                 invalid.Add(reference);
         }
+        foreach (var source in Tables)
+        {
+            var schema = source.Schema;
+            if (selected != null && !Matches(source.Xml, selected)) continue;
+            Attempt(source.Xml, () =>
+            {
+                CatalogSchema.Bind(schema, Lookup, exports.Count > 0);
+                if (schema.IsSource)
+                {
+                    if (catalog != null) throw new TableError("LOCALIZATION_SCHEMA", "Only one source catalog is allowed", source.Xml);
+                    catalog = source;
+                }
+                if (schema.IsTranslation && (!translations.TryAdd(schema.Locale!, source) ||
+                    schema.Locale == Lookup(schema.Key.Ref!.Table)?.Locale))
+                    throw new TableError("LOCALE", $"Duplicate locale '{schema.Locale}'", source.Xml);
+            });
+        }
         if (selected == null)
         {
+            var yaml = Path.Combine(root, "agentable.yaml");
+            Attempt(yaml, () =>
+            {
+                if (catalog == null)
+                {
+                    if (Settings.Localization != null || Settings.Targets.Values.Any(t => t.Localization != null))
+                        throw new TableError("LOCALIZATION_TARGET", "Localization settings require a source catalog", yaml);
+                    return;
+                }
+                if (Settings.Localization != null)
+                    foreach (var locale in Settings.Localization.Locales.Keys)
+                        if (!translations.ContainsKey(locale))
+                            throw new TableError("LOCALE", $"No translation catalog for locale '{locale}'", yaml);
+                foreach (var projection in exports.Values.Select(e => e.Projection).DefaultIfEmpty(new ExportProjection(null)))
+                    CatalogSchema.CheckTarget(catalog.Schema, Settings, projection, Tables.Select(t => t.Schema));
+            });
             foreach (var file in files.Where(IsRules))
                 Attempt(file, () =>
                 {
@@ -113,6 +150,13 @@ public sealed partial class Workspace
                 action();
                 return true;
             }
+            catch (TableError ex) when (ex.File == null && Path.IsPathFullyQualified(file))
+            {
+                var located = new TableError(ex.Code, ex.Message, file, ex.Location, ex.Field, ex.Actual);
+                if (errors == null) throw located;
+                if (reported.Add(file)) errors.Add(located);
+                return false;
+            }
             catch (Exception ex) when (errors != null && CanReport(ex))
             {
                 var error = ex as TableError ?? new("IO", ex.Message, file);
@@ -144,7 +188,18 @@ public sealed partial class Workspace
     public ExportBatch LoadExports(string? protoOut = null, string? jsonOut = null, string? target = null, bool all = false)
     {
         var selection = SelectExports(target, all, protoOut, jsonOut);
-        return new(Settings.Package, Settings.Options, LoadAll(), selection);
+        var data = LoadAll();
+        if (catalog == null) return new(Settings.Package, Settings.Options, data, selection);
+        var index = Catalogs(data);
+        var errors = new ValidationErrors(1);
+        List<ExportTarget> planned = [];
+        foreach (var export in selection)
+        {
+            var bundles = ProjectBundles(data, index, export.Projection, errors);
+            if (errors.Full) throw errors.Items[0];
+            planned.Add(export with { Bundles = bundles });
+        }
+        return new(Settings.Package, Settings.Options, data.Where(t => t.Schema.Kind == null).ToArray(), planned);
     }
 
     private IReadOnlyList<ExportTarget> SelectExports(string? name, bool all, string? protoOut, string? jsonOut)
@@ -222,6 +277,9 @@ public sealed partial class Workspace
         }).ToArray();
         var schema = new TableSchema(name, index, fields, [], []);
         CheckExports(schema, null);
+        if (catalog != null)
+            foreach (var projection in exports.Values.Select(e => e.Projection).DefaultIfEmpty(new ExportProjection(null)))
+                CatalogSchema.CheckTarget(catalog.Schema, Settings, projection, Tables.Select(t => t.Schema).Append(schema));
         var folder = root;
         if (Path.IsPathRooted(dir)) throw new TableError("DIRECTORY", "--dir must be a relative path within the workspace");
         foreach (var part in dir.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
@@ -309,24 +367,29 @@ public sealed partial class Workspace
         Workspace workspace;
         try { workspace = new Workspace(directory, errors, table); }
         catch (TableError ex) { return new([], [ex]); }
-        if (workspace.sources.Count == 0 && errors.Items.Count == 0)
-            errors.Add(table == null ? workspace.Empty() :
-                new TableError("TABLE_NOT_FOUND", $"Table {table} was not found", workspace.root));
+        return workspace.Collect(errors, table);
+    }
+
+    private ValidationReport Collect(ValidationErrors errors, string? table, Action<TableData>? accept = null)
+    {
+        if (sources.Count == 0 && errors.Items.Count == 0)
+            errors.Add(table == null ? Empty() :
+                new TableError("TABLE_NOT_FOUND", $"Table {table} was not found", root));
         List<TableSummary> tables = [];
-        var relations = workspace.ValidationScope(table);
-        foreach (var source in workspace.sources.Values)
+        var relations = ValidationScope(table);
+        foreach (var source in sources.Values)
         {
             if (errors.Full) break;
             try
             {
-                using var workbook = workspace.Open(source);
+                using var workbook = Open(source);
                 if (table != null && !source.Schema.Name.Equals(table, StringComparison.OrdinalIgnoreCase))
                 {
                     workbook.ReadRelated(relations, errors);
                     continue;
                 }
                 var previous = errors.Items.Count;
-                var rows = workbook.Validate(errors, relations);
+                var rows = workbook.Validate(errors, relations, accept);
                 if (errors.Items.Count == previous) tables.Add(new(source.Schema.Name, rows));
             }
             catch (Exception ex) when (CanReport(ex))
@@ -339,7 +402,7 @@ public sealed partial class Workspace
             foreach (var failure in relations.Check())
             {
                 errors.Add(failure);
-                tables.RemoveAll(t => workspace.sources[t.Table].Xlsx == failure.File);
+                tables.RemoveAll(t => sources[t.Table].Xlsx == failure.File);
                 if (errors.Full) break;
             }
         return new(tables, errors.Items);

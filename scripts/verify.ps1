@@ -123,6 +123,7 @@ try {
         throw 'Expected only the new Chest workbook to be created.'
     }
     & $cli -w $work --json validate | ConvertFrom-Json | Out-Null
+    & (Join-Path $PSScriptRoot 'verify-localization.ps1') -Cli $cli -Run $run.FullName -Consumer $consumer
 }
 finally {
     Pop-Location

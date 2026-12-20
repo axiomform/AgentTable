@@ -9,16 +9,18 @@ public sealed class RelationIndex(string file, IReadOnlySet<string> columns, boo
     public string File { get; } = file;
     public IReadOnlyDictionary<object, int>? Keys { get; set; }
     internal Dictionary<string, List<SourceValue>> Columns { get; } = columns.ToDictionary(n => n, _ => new List<SourceValue>());
-    internal List<(FieldReference Target, SourceValue Cell)> References { get; } = [];
+    internal List<(FieldReference Target, SourceValue Cell, int? Bound)> References { get; } = [];
+    internal Dictionary<int, SourceValue> SourceTexts { get; } = [];
 
     private bool Follows(FieldReference? reference) =>
         collectReferences && reference != null && (target == null || reference.Table == target);
 
     public bool Tracks(Field field) => Follows(field.Ref) || columns.Contains(field.Name);
 
-    public void Add(Field field, SourceValue cell)
+    public void Add(Field field, SourceValue cell, int row)
     {
-        if (Follows(field.Ref)) References.Add((field.Ref!, cell));
+        if (Follows(field.Ref)) References.Add((field.Ref!, cell, field.SourceMaxLength));
+        if (field.Name == "source") SourceTexts[row] = cell;
         if (Columns.TryGetValue(field.Name, out var values)) values.Add(cell);
     }
 }
@@ -41,7 +43,8 @@ public sealed class Relations
         this.editing = editing;
         sources = [];
         targets = [];
-        foreach (var table in schemas)
+        var scope = schemas.ToArray();
+        foreach (var table in scope)
         foreach (var target in table.ReferencedTables)
         {
             if (editing != null && table.Name != editing && target != editing) continue;
@@ -50,6 +53,13 @@ public sealed class Relations
         }
         columns = rules.SelectMany(rule => rule.Fields).GroupBy(f => f.Table)
             .ToDictionary(group => group.Key, group => group.Select(f => f.Name).ToHashSet());
+        foreach (var field in scope.SelectMany(t => t.Columns).Select(c => c.Field).Where(f => f.SourceMaxLength != null))
+        {
+            var name = field.Ref!.Table;
+            if (!targets.Contains(name)) continue;
+            if (!columns.TryGetValue(name, out var fields)) columns[name] = fields = [];
+            fields.Add("source");
+        }
     }
 
     public RelationIndex? Begin(string table, string file)
@@ -64,10 +74,18 @@ public sealed class Relations
     public IEnumerable<TableError> Check()
     {
         foreach (var (name, source) in indexes)
-        foreach (var (target, cell) in source.References)
+        foreach (var (target, cell, bound) in source.References)
         {
             if (!indexes.TryGetValue(target.Table, out var destination) || destination.Keys == null) continue;
-            if (destination.Keys.ContainsKey(cell.Value)) continue;
+            if (destination.Keys.TryGetValue(cell.Value, out var row))
+            {
+                if (bound != null && destination.SourceTexts.TryGetValue(row, out var text) &&
+                    text.Value is string literal && literal.Length > bound)
+                    yield return new("SOURCE_LENGTH",
+                        $"Source '{cell.Value}' at {destination.File} {text.Location} has length {literal.Length}, limit {bound}",
+                        source.File, cell.Location, cell.Field, cell.Actual);
+                continue;
+            }
             var removed = target.Table == editing && DeletedKeys?.Contains(cell.Value) == true;
             if (editing != null && name != editing && DeletedKeys != null && !removed) continue;
             if (removed || (editing != null && name != editing))

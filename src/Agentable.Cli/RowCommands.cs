@@ -24,21 +24,41 @@ public sealed partial class CliApp
         var limit = new Option<int>("--limit") { Description = "Maximum number of rows to return", DefaultValueFactory = _ => 100 };
         var preview = new Option<bool>("--dry-run") { Description = "Verify all changes and preview the result without writing" };
         var ifMatch = IfMatch();
+        var resolve = new Option<bool>("--resolve") { Description = "Return declared displays in a separate resolved object" };
+        var locales = Many("--locale", "Include a translation locale with --resolve");
+        var view = IfViewMatch();
         var file = new Option<string>("--file") { Description = "Read UTF-8 JSON from a file relative to the current directory" };
         var stdin = new Option<bool>("--stdin") { Description = "Read the JSON batch from standard input" };
         Bind(group, new("add", "Add a row") { name, set, preview, ifMatch },
             (ws, p) => Single(ws.Add(p.GetValue(name)!, Pairs(p, set), p.GetValue(preview), p.GetValue(ifMatch))));
-        Bind(group, new("get", "Get a row by primary key") { name, key, select, source, ifMatch }, (ws, p) =>
+        Bind(group, new("get", "Get a row by primary key") { name, key, select, source, ifMatch, resolve, locales, view }, (ws, p) =>
         {
             var table = ws.Find(p.GetValue(name)!).Schema;
             var project = Projection(table, p.GetValue(select), p.GetValue(source));
+            if (Resolving(p))
+            {
+                var page = ws.ResolveRows(table.Name, p.GetValue(key)!, new Dictionary<string, string>(), Paths(p),
+                    p.GetValue(source), p.GetValue(locales) ?? [], 0, 1, p.GetValue(ifMatch), p.GetValue(view));
+                var item = page.Rows.Single();
+                return project(item.Row, page.Revision, item.Resolved, page.ViewRevision);
+            }
             var (row, revision) = ws.GetWithRevision(table.Name, p.GetValue(key)!, p.GetValue(source), p.GetValue(ifMatch));
             return project(row, revision);
         });
-        Bind(group, new("list", "Page through matching rows") { name, where, limit, offset, select, source, ifMatch }, (ws, p) =>
+        Bind(group, new("list", "Page through matching rows") { name, where, limit, offset, select, source, ifMatch, resolve, locales, view }, (ws, p) =>
         {
             var table = ws.Find(p.GetValue(name)!).Schema;
             var project = Projection(table, p.GetValue(select), p.GetValue(source));
+            if (Resolving(p))
+            {
+                var result = ws.ResolveRows(table.Name, null, Pairs(p, where), Paths(p), p.GetValue(source),
+                    p.GetValue(locales) ?? [], p.GetValue(offset), p.GetValue(limit), p.GetValue(ifMatch), p.GetValue(view));
+                return new
+                {
+                    result.Total, result.Offset, result.Limit, result.HasMore, result.Revision, result.ViewRevision,
+                    rows = result.Rows.Select(r => project(r.Row, null, r.Resolved))
+                };
+            }
             var page = ws.Query(table.Name, Pairs(p, where), p.GetValue(limit), p.GetValue(offset),
                 p.GetValue(source), p.GetValue(ifMatch));
             return new
@@ -46,6 +66,19 @@ public sealed partial class CliApp
                 page.Total, page.Offset, page.Limit, page.HasMore, page.Revision, rows = page.Rows.Select(r => project(r, null))
             };
         });
+        bool Resolving(ParseResult p)
+        {
+            if (p.GetValue(resolve)) return true;
+            if (p.GetResult(locales) != null || p.GetResult(view) != null)
+                throw new TableError("ARGUMENT", "--locale and --if-view-match require --resolve");
+            return false;
+        }
+
+        string[] Paths(ParseResult p) => (p.GetValue(select) ?? [])
+            .SelectMany(s => s.Split(',', StringSplitOptions.TrimEntries)).ToArray();
+
+        Bind(group, new("refs", "Locate direct incoming references and XML defaults") { name, key, offset, limit, view },
+            (ws, p) => ws.References(p.GetValue(name)!, p.GetValue(key)!, p.GetValue(offset), p.GetValue(limit), p.GetValue(view)));
         Bind(group, new("count", "Count all matching rows") { name, where, ifMatch },
             (ws, p) => ws.Count(p.GetValue(name)!, Pairs(p, where), p.GetValue(ifMatch)));
         Bind(group, new("update", "Set or clear the specified fields") { name, key, update, clear, preview, ifMatch },
@@ -112,7 +145,10 @@ public sealed partial class CliApp
         }
     }
 
-    private static Func<DataRow, string?, object> Projection(TableSchema table, string[]? select, bool withSource)
+    private delegate object ProjectRow(DataRow row, string? revision,
+        IReadOnlyDictionary<string, ResolvedValue>? resolved = null, string? viewRevision = null);
+
+    private static ProjectRow Projection(TableSchema table, string[]? select, bool withSource)
     {
         Dictionary<string, Func<DataRow, object?>> fields = [];
         foreach (var path in (select ?? []).SelectMany(value => value.Split(',', StringSplitOptions.TrimEntries)))
@@ -120,16 +156,21 @@ public sealed partial class CliApp
             if (path.Length == 0 || !fields.TryAdd(path, Assignments.Selector(table, path)))
                 throw new TableError("SELECTION", "Specify distinct nonempty paths with --select", field: path);
         }
-        return (row, revision) =>
+        return (row, revision, resolved, viewRevision) =>
         {
             var values = fields.Count == 0 ? (object)row.Values : fields.ToDictionary(p => p.Key, p => p.Value(row));
-            if (!withSource) return values;
+            if (!withSource && resolved == null) return values;
             var defaulted = (row.Defaulted ?? []).Where(path => fields.Count == 0 || fields.Keys.Any(prefix =>
                 path == prefix || path.StartsWith(prefix + ".", StringComparison.Ordinal) ||
                 path.StartsWith(prefix + "[", StringComparison.Ordinal)));
-            return revision == null
-                ? new { row.SourceRow, values, defaulted }
-                : new { row.SourceRow, values, defaulted, revision };
+            Dictionary<string, object> result = [];
+            if (withSource) result.Add("sourceRow", row.SourceRow);
+            result.Add("values", values);
+            if (withSource) result.Add("defaulted", defaulted);
+            if (resolved != null) result.Add("resolved", resolved);
+            if (revision != null) result.Add("revision", revision);
+            if (viewRevision != null) result.Add("viewRevision", viewRevision);
+            return result;
         };
     }
 }

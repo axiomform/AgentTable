@@ -1,5 +1,6 @@
 using Agentable.Core;
 using Agentable.IO;
+using System.Text.Json.Serialization;
 
 namespace Agentable.Application;
 
@@ -7,8 +8,16 @@ public sealed record SchemaUsage(string Owner, string? Member, SchemaReference[]
 public sealed record FileImpact(string Path, string Action);
 public sealed record TableImpact(string Table, string Workbook, int? Rows, MigrationPlan? Plan,
     MigrationImpact? Impact, SchemaValueImpact? Values, string? OriginalError);
+public sealed record LocalizationPath(string Table, string Path, int? SourceMaxLength);
+public sealed record LocalizationProjection(string? Target, string Mode, string? Protocol, string[] Symbols,
+    string[] Bundles, bool Standalone, LocalizationPath[] References);
+public sealed record LocalizationImpact(LocalizationProjection[] Before, LocalizationProjection[] After);
 public sealed record SchemaChangeResult(string PlanRevision, SchemaDelta[] Changes, FileImpact[] Files,
-    TableImpact[] Tables, ExportImpact[] Exports, SchemaBackup? Backup);
+    TableImpact[] Tables, ExportImpact[] Exports, SchemaBackup? Backup)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LocalizationImpact? Localization { get; init; }
+}
 public sealed record SchemaRestoreResult(string PlanRevision, string Id, FileImpact[] Files, SchemaBackup? Backup);
 
 public sealed partial class Workspace
@@ -41,6 +50,8 @@ public sealed partial class Workspace
         var changed = writes.Select(c => c.Path).ToHashSet();
         var exports = ExportImpact.Compare(original.Tables.Select(t => t.Schema),
             candidate.Tables.Select(t => t.Schema), candidate.Settings.Targets.Keys).ToArray();
+        var localization = candidate.catalog == null ? null :
+            new LocalizationImpact(original.DescribeLocalization(), candidate.DescribeLocalization());
         List<TableImpact> tables = [];
 
         // No workbooks are published inside this loop. Build every index from
@@ -85,7 +96,26 @@ public sealed partial class Workspace
         SchemaBackup? backup = null;
         if (dryRun) inputs.Verify();
         else backup = SchemaTransaction.Publish(inputs.Root, writes, inputs.Verify, () => inputs.VerifyPublished(writes));
-        return new(revision, patch.Changes, files, tables.ToArray(), exports, backup);
+        return new(revision, patch.Changes, files, tables.ToArray(), exports, backup) { Localization = localization };
+    }
+
+    private LocalizationProjection[] DescribeLocalization()
+    {
+        var source = RequireSource().Schema;
+        return exports.Values.Select(t => t.Projection).DefaultIfEmpty(new ExportProjection(null)).Select(projection =>
+        {
+            var target = projection.Target;
+            var locales = CatalogSchema.Locales(source, Settings, target);
+            var paths = Tables.Select(t => projection.Project(t.Schema)).OfType<ExportSchema>()
+                .SelectMany(schema => CatalogSchema.References(schema.Fields)
+                    .Where(p => p.Field.Ref!.Table == source.Name)
+                    .Select(p => new LocalizationPath(schema.Name, p.Path, p.Field.SourceMaxLength))).ToArray();
+            return new LocalizationProjection(target, target == null ? "all" : Settings.Targets[target].Localization!,
+                locales.Length == 0 ? null : "Localization.proto",
+                locales.Length == 0 ? [] : ExportContract.LocalizationSymbols.ToArray(),
+                locales.Select(l => CatalogSchema.BundleName(l) + ".json").ToArray(),
+                CatalogSchema.StandaloneVisible(source, target), paths);
+        }).ToArray();
     }
 
     private void CheckFills(IReadOnlyList<FieldFill> fills)

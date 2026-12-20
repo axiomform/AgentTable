@@ -75,7 +75,8 @@ public sealed record Field(int No, string Name, FieldType Type, string? Comment 
     int? MinLength = null, int? MaxLength = null, bool Unique = false,
     int? MinItems = null, int? MaxItems = null, ArrayLayout? Layout = null,
     IReadOnlyList<string>? Targets = null, FieldPresence Presence = FieldPresence.Required,
-    string? Pattern = null, bool UniqueItems = false, MemberPaths? UniqueBy = null, FieldReference? Ref = null)
+    string? Pattern = null, bool UniqueItems = false, MemberPaths? UniqueBy = null, FieldReference? Ref = null,
+    int? SourceMaxLength = null)
 {
     internal Regex? Matcher { get; } = Pattern == null ? null : Scalars.CompilePattern(Pattern, Name);
     public string TypeName => Type.Name;
@@ -100,6 +101,12 @@ public sealed class TableSchema
 {
     public string Name { get; }
     public string Index { get; }
+    public string? Kind { get; }
+    public string? Locale { get; }
+    public string? Display { get; }
+    public bool IsSource => Kind == "localizationSource";
+    public bool IsTranslation => Kind == "localizationTranslation";
+    public bool IsEvidence(string name) => IsTranslation && name is "source_revision" or "confirmation";
     public IReadOnlyList<Field> Fields { get; }
     public IReadOnlyList<Reserved> Reserved { get; }
     public IReadOnlyList<NamedType> LocalTypes { get; }
@@ -118,12 +125,14 @@ public sealed class TableSchema
 
     public TableSchema(string name, string index, IReadOnlyList<Field> fields, IReadOnlyList<Reserved> reserved,
         IReadOnlyList<NamedType> localTypes, string? comment = null, IReadOnlyList<string>? targets = null,
-        IReadOnlyList<TableRule>? rules = null)
+        IReadOnlyList<TableRule>? rules = null, string? kind = null, string? locale = null, string? display = null)
     {
         (Name, Index, Fields, Reserved, LocalTypes, Comment) = (name, index, fields, reserved, localTypes, comment);
         Targets = targets;
+        (Kind, Locale, Display) = (kind, locale, display);
         Rules = rules ?? [];
         Names.CheckTable(Name);
+        CatalogSchema.CheckShape(this);
         ValidateFields(Fields, Reserved, true);
         if (!Field.IsKeyType(Key.Scalar) || Key.Default != null || Key.Presence != FieldPresence.Required)
             throw new TableError("INVALID_INDEX", "The primary key must be a required integer or string without a default value", field: Index);
@@ -154,6 +163,8 @@ public sealed class TableSchema
         {
             void Reject(string reason) => throw new TableError("CONSTRAINT", $"Invalid constraint on {field.Name} ({reason})",
                 field: field.Name);
+            if (field.SourceMaxLength != null && (field.Ref == null || field.SourceMaxLength is < 1 or > 32767))
+                throw new TableError("LOCALIZATION_SCHEMA", "sourceMaxLength requires a source reference and a bound from 1 to 32767", field: field.Name);
             if (field.Presence == FieldPresence.Optional && (field.Default != null || field.Type is StructSchema or ArrayFieldType))
                 Reject("optional applies only to scalar or enum fields without a default");
             if (field.Unique && (!table || field.Type is ArrayFieldType or StructSchema))
@@ -195,7 +206,11 @@ public sealed class TableSchema
 }
 
 public sealed record DataRow(int SourceRow, IReadOnlyDictionary<string, object> Values, IReadOnlyList<string>? Defaulted = null);
-public sealed record TableData(TableSchema Schema, IReadOnlyList<DataRow> Rows);
+public sealed record TableData(TableSchema Schema, IReadOnlyList<DataRow> Rows)
+{
+    public IReadOnlyDictionary<string, string>? CatalogColumns { get; init; }
+    public string Location(int row, string field) => CatalogColumns![field] + row;
+}
 
 public static class Names
 {

@@ -7,8 +7,27 @@ public sealed partial class Workbook
 {
     public RowWrite EditRows(IReadOnlyList<RowEdit> edits, string backupDirectory, bool dryRun)
     {
+        if (schema.IsTranslation)
+            foreach (var edit in edits)
+            {
+                IEnumerable<string> fields = edit switch
+                {
+                    RowEdit.Add add => add.Set.Keys,
+                    RowEdit.Update update => update.Set.Keys.Concat(update.Clear ?? []),
+                    _ => []
+                };
+                if (fields.FirstOrDefault(schema.IsEvidence) is { } field)
+                    throw new TableError("TRANSLATION_EVIDENCE", "Use text apply to confirm a translation",
+                        edit.Source?.File ?? path, edit.Source?.Location, field);
+            }
+        return WriteRows(edits, backupDirectory, dryRun);
+    }
+
+    private RowWrite WriteRows(IReadOnlyList<RowEdit> edits, string backupDirectory, bool dryRun,
+        DataRow[]? originalRows = null, Action<IReadOnlyDictionary<object, DataRow>>? verify = null)
+    {
         // Row-count and sequence rules can require inserting or deleting several rows together.
-        var plan = PlannedRow.Prepare(new(schema, ReadRows(checkRules: false).ToArray()), edits);
+        var plan = PlannedRow.Prepare(new(schema, originalRows ?? ReadRows(checkRules: false).ToArray()), edits);
         var columns = ColumnMap();
         var lastRow = sheet.LastRowUsed(XLCellsUsedOptions.Contents)!.RowNumber();
         Dictionary<string, DetailIndex> indexes = [];
@@ -80,6 +99,7 @@ public sealed partial class Workbook
             if (shift > 0) candidate[i] = row with { SourceRow = row.SourceRow - shift };
         }
         var rows = candidate.ToDictionary(row => row.Values[schema.Index]);
+        verify?.Invoke(rows);
         var changes = plan.Select(p => p.Describe(rows.GetValueOrDefault(p.Key))).ToArray();
         var impact = new RowImpact(added, plan.Length - added - deletes.Length, deletes.Length);
         var bytes = SerializeVerified(candidate);

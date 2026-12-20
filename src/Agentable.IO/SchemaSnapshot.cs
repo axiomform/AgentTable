@@ -13,6 +13,26 @@ public sealed class SchemaSnapshot
 
     public bool DependsOn(IReadOnlySet<string> paths) => files.Keys.Any(paths.Contains);
 
+    public static SchemaSnapshot View(string root, byte[] policyHash, IEnumerable<SchemaSnapshot> schemas,
+        IEnumerable<string> books)
+    {
+        Dictionary<string, byte[]> inputs = new() { [Path.Combine(root, "agentable.yaml")] = policyHash };
+        foreach (var schema in schemas)
+        foreach (var (path, hash) in schema.files)
+            if (!inputs.TryAdd(path, hash) && !inputs[path].AsSpan().SequenceEqual(hash)) throw Changed(path);
+        foreach (var path in books)
+            if (!inputs.ContainsKey(path)) inputs.Add(path, FileHash(path));
+        return new(inputs);
+    }
+
+    public string ViewRevision(string root, object query)
+    {
+        var inputs = files.OrderBy(p => p.Key, StringComparer.Ordinal)
+            .Select(p => new { path = p.Key, hash = p.Value });
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { version = "agentable.view.v1", root, query, inputs });
+        return Convert.ToHexStringLower(SHA256.HashData(bytes));
+    }
+
     internal static byte[] FileHash(string path)
     {
         if (!File.Exists(path)) return [];
@@ -40,7 +60,7 @@ public sealed class SchemaSnapshot
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
-    internal void CheckCurrent()
+    public void CheckCurrent()
     {
         foreach (var (path, expected) in files)
         {

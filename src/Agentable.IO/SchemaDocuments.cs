@@ -173,10 +173,21 @@ public sealed partial class SchemaDocuments
                         if (r.Index != null) Touch("rule", r.Global ? new(null, r.Scope) : new(r.Scope), r.Index.ToString()!);
                         EditRule(r);
                         break;
+                    case DisplayEdit d:
+                        Touch("display", new(d.Table), "");
+                        var definition = Owner(new(d.Table));
+                        var attribute = definition.Attribute("display");
+                        if (definition.Attribute("kind") != null) throw Invalid("A catalog has a fixed display contract");
+                        if (attribute == null && d.Display == null) throw Invalid("No display field to unset");
+                        if (attribute != null) uses.Remove(attribute);
+                        changes.Add(new("table.update", FileOf(definition).Path, d.Table + "@display", attribute?.Value, d.Display));
+                        definition.SetAttributeValue("display", d.Display);
+                        break;
                     case RekeyEdit k:
                         Touch("key", new(k.Table), "");
                         Names.CheckField(k.Field);
                         var table = Owner(new(k.Table));
+                        if (table.Attribute("kind") != null) throw Invalid("Cannot rekey a catalog");
                         var key = (string)table.Attribute("index")!;
                         if (key == k.Field) throw Invalid("The primary key is unchanged");
                         changes.Add(new("table.rekey", FileOf(table).Path, k.Table, key, k.Field));

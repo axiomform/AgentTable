@@ -21,7 +21,7 @@ public sealed record FieldEdit(SchemaAction Action, SchemaOwner Owner, string Na
 {
     public static readonly IReadOnlyList<string> Attributes = [
         "type", "comment", "default", "min", "max", "minLength", "maxLength", "unique", "minItems", "maxItems",
-        "layout", "target", "presence", "pattern", "uniqueItems", "uniqueBy", "ref"
+        "layout", "target", "presence", "pattern", "uniqueItems", "uniqueBy", "ref", "sourceMaxLength"
     ];
 }
 
@@ -36,6 +36,7 @@ public sealed record RuleEdit(SchemaAction Action, string Scope, bool Global, st
     string? Directory = null) : SchemaEdit(Action);
 
 public sealed record RekeyEdit(string Table, string Field) : SchemaEdit(SchemaAction.Update);
+public sealed record DisplayEdit(string Table, string? Display) : SchemaEdit(SchemaAction.Update);
 
 public sealed record SchemaDelta(string Op, string File, string Subject, string? Before, string? After);
 public sealed record SchemaReference(string File, string Location, string Owner, string Attribute, string Value);

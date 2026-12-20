@@ -5,6 +5,9 @@ namespace Agentable.IO;
 
 public sealed partial class Workbook : IDisposable
 {
+    private static readonly System.Diagnostics.Metrics.Meter Metrics = new("Agentable.IO");
+    private static readonly System.Diagnostics.Metrics.Counter<long> SourceOpens =
+        Metrics.CreateCounter<long>("agentable.workbook.opens");
     private readonly XLWorkbook book;
     private readonly MemoryStream source;
     private readonly IXLWorksheet sheet;
@@ -15,11 +18,16 @@ public sealed partial class Workbook : IDisposable
     private readonly Relations? writeChecks;
     private string? revision;
     public string Revision => revision ??= snapshot.Revision(original);
+    public string RevisionFor(SchemaSnapshot inputs) => inputs.Revision(original);
     public SheetLayout Layout { get; private set; }
 
     public Workbook(string path, TableSchema schema, SchemaSnapshot? snapshot = null, string? ifMatch = null,
         Relations? writeChecks = null)
-        : this(path, schema, File.ReadAllBytes(path), snapshot, ifMatch) => this.writeChecks = writeChecks;
+        : this(path, schema, File.ReadAllBytes(path), snapshot, ifMatch)
+    {
+        this.writeChecks = writeChecks;
+        SourceOpens.Add(1);
+    }
 
     public static Workbook FromBytes(string path, TableSchema schema, byte[] bytes) => new(path, schema, bytes);
 
@@ -71,13 +79,25 @@ public sealed partial class Workbook : IDisposable
         public string Sheet => DetailSchema.Sheet(Name);
     }
 
-    public TableData Read(Relations? relations = null) => new(schema, ReadRows(relations: relations).ToArray());
+    public TableData Read(Relations? relations = null) => Data(ReadRows(relations: relations).ToArray());
+
+    private TableData Data(DataRow[] rows) => new(schema, rows)
+    {
+        CatalogColumns = schema.Kind == null ? null :
+            ColumnMap().ToDictionary(p => p.Key, p => "Data!" + XLHelper.GetColumnLetterFromNumber(p.Value))
+    };
 
     public IEnumerable<DataRow> Rows(bool trackDefaults, Relations? relations = null) =>
         ReadRows(assembler: new ValueAssembler(schema.Layout, trackDefaults), relations: relations);
 
-    public int Validate(ValidationErrors errors, Relations? relations = null) =>
-        ReadRows(errors: errors, relations: relations).Count();
+    public int Validate(ValidationErrors errors, Relations? relations = null, Action<TableData>? accept = null)
+    {
+        var rows = ReadRows(errors: errors, relations: relations);
+        if (accept == null || errors.Items.Count != 0) return rows.Count();
+        var values = rows.ToArray();
+        if (errors.Items.Count == 0) accept(Data(values));
+        return values.Length;
+    }
 
     private void CheckLayout()
     {
@@ -177,15 +197,16 @@ public sealed partial class Workbook : IDisposable
         }
         return assembler.Read(row, inputs, (i, ex) =>
             Report(Locate(ex, sourceSheet.Cell(row, physical[i]), spec[i].Name, origins,
-                inputs[i].Error == null ? inputs[i].Text ?? "" : null), errors), index == null ? null : Observe,
+                inputs[i].Error == null ? inputs[i].Text ?? "" : null), errors), index == null && schema.Kind == null ? null : Observe,
             collectPartial: errors != null);
 
         void Observe(int i, object value)
         {
             var field = spec[i].Field;
-            if (!index!.Tracks(field)) return;
+            if (schema.Kind != null && value is string text) SourceText.CheckLiteral(schema, field.Name, text);
+            if (index == null || !index.Tracks(field)) return;
             var (location, name) = Address(sourceSheet.Cell(row, physical[i]), field.Name, origins);
-            index.Add(field, new(value, location, name, origins == null ? inputs[i].Text ?? "" : null));
+            index.Add(field, new(value, location, name, origins == null ? inputs[i].Text ?? "" : null), row);
         }
     }
 

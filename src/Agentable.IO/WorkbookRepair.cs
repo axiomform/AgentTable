@@ -25,6 +25,8 @@ public sealed partial class Workbook
                 throw new TableError("REPAIR", "Specify each invalid cell once using its reported location", path, fix.Location);
             if (error.Actual == null) throw error;
             var name = error.Field!;
+            if (schema.IsEvidence(name) && (error.Code != "TRANSLATION_EVIDENCE" || fix.Value != ""))
+                throw new TableError("TRANSLATION_EVIDENCE", "Only clear malformed evidence, then confirm the text", path, fix.Location, name);
             if (error.Actual != fix.Expect)
                 throw new TableError("CONFLICT", "The cell does not match the expected literal", path, fix.Location, name, error.Actual);
             var address = fix.Location.Split('!');

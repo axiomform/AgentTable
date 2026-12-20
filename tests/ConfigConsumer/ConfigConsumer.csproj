@@ -4,11 +4,16 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="LocalizationPilot.cs" Condition="'$(PilotTarget)' == ''" />
+    <Compile Remove="Program.cs" Condition="'$(PilotTarget)' != ''" />
     <PackageReference Include="Google.Protobuf" />
     <PackageReference Include="Grpc.Tools" PrivateAssets="all" />
     <Protobuf Include="$(ProtocolDir)/*.proto" ProtoRoot="$(ProtocolDir)" GrpcServices="None"
               Condition="'$(ProtocolDir)' != ''" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(PilotTarget)' == 'client'">
+    <DefineConstants>$(DefineConstants);CLIENT</DefineConstants>
+  </PropertyGroup>
   <Target Name="CheckProtocolInput" BeforeTargets="PrepareForBuild" Condition="'$(ProtocolDir)' == ''">
     <Error Text="Run scripts/verify.ps1 to generate the consumer's test inputs." />
   </Target>

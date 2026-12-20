@@ -6,14 +6,35 @@ namespace Agentable.Generator;
 
 internal static class ProtoJson
 {
+    private static Utf8JsonWriter Writer(Stream stream) => new(stream, new JsonWriterOptions
+    {
+        Indented = true,
+        NewLine = "\n",
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    });
+
+    internal static void Write(Stream stream, LanguageBundle bundle)
+    {
+        using var json = Writer(stream);
+        json.WriteStartObject();
+        json.WriteString("locale", bundle.Locale);
+        json.WriteStartArray("rows");
+        foreach (var row in bundle.Rows)
+        {
+            json.WriteStartObject();
+            json.WriteString("key", row.Key);
+            json.WriteString("text", row.Text);
+            json.WriteEndObject();
+        }
+        json.WriteEndArray();
+        json.WriteEndObject();
+        json.Flush();
+        stream.WriteByte((byte)'\n');
+    }
+
     internal static void Write(Stream stream, ExportSchema schema, IReadOnlyList<DataRow> rows)
     {
-        using var json = new Utf8JsonWriter(stream, new JsonWriterOptions
-        {
-            Indented = true,
-            NewLine = "\n",
-            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-        });
+        using var json = Writer(stream);
         json.WriteStartObject();
         json.WriteStartArray("rows");
         foreach (var row in rows)

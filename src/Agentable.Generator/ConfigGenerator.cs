@@ -1,9 +1,11 @@
 using Agentable.Core;
+using System.Text.Json.Serialization;
 
 namespace Agentable.Generator;
 
 public sealed record GeneratedTable(string Table, string Proto, string Json, int Rows,
-    string[] SharedProtocols, string? Target);
+    string[] SharedProtocols, string? Target,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Locale = null);
 
 public static class ConfigGenerator
 {
@@ -19,7 +21,7 @@ public static class ConfigGenerator
                 List<(ExportSchema Schema, IReadOnlyList<DataRow> Rows)> visible = [];
                 foreach (var table in batch.Tables)
                     if (export.Projection.Project(table.Schema) is { } schema) visible.Add((schema, table.Rows));
-                ExportContract.CheckSymbols(visible.Select(t => t.Schema));
+                ExportContract.CheckSymbols(visible.Select(t => t.Schema), export.Bundles.Count > 0);
 
                 var proto = Destination(export.Output.ProtoOut, export.Name);
                 var json = Destination(export.Output.JsonOut, export.Name);
@@ -39,6 +41,16 @@ public static class ConfigGenerator
                     var protocol = proto.StageProtocol(name + ".proto", renderer.Render(schema));
                     var data = json.Stage(name + ".json", stream => ProtoJson.Write(stream, schema, rows));
                     results.Add(new(name, protocol, data, rows.Count, dependencies.ToArray(), export.Name));
+                }
+                if (export.Bundles.Count > 0)
+                {
+                    var protocol = proto.StageProtocol("Localization.proto", renderer.RenderLocalization());
+                    foreach (var bundle in export.Bundles)
+                    {
+                        var file = CatalogSchema.BundleName(bundle.Locale) + ".json";
+                        var data = json.Stage(file, stream => ProtoJson.Write(stream, bundle));
+                        results.Add(new("Localization", protocol, data, bundle.Rows.Count, [], export.Name, bundle.Locale));
+                    }
                 }
             }
 

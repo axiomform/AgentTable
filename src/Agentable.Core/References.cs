@@ -10,6 +10,8 @@ public sealed record FieldReference(string Table, string Name, string File, stri
         var table = find(Table);
         if (table == null || table.Name != Table)
             throw Error("REF_TABLE", $"Unknown reference table '{Table}'. Use the exact table name");
+        if (table.IsTranslation)
+            throw Error("LOCALIZATION_SCHEMA", $"Cannot reference translation table {Table}");
         var field = table.Fields.FirstOrDefault(f => f.Name == Name);
         if (field == null || (table.Index != Name && !(allowUnique && field.Unique)))
             throw Error("REF_FIELD", allowUnique
@@ -21,6 +23,8 @@ public sealed record FieldReference(string Table, string Name, string File, stri
     public void Validate(Func<string, TableSchema?> find, Field source)
     {
         var key = Resolve(find);
+        if (source.SourceMaxLength != null && !find(Table)!.IsSource)
+            throw Error("LOCALIZATION_SCHEMA", $"Invalid localization reference from {source.Name} to {this}", source.Name);
         if (source.ElementType != key.Type)
             throw Error("REF_TYPE", $"Field {source.Name} ({source.ElementType.Name}) cannot reference {this} ({key.TypeName})", source.Name);
     }

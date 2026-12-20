@@ -1,8 +1,12 @@
+using System.Text.Json.Serialization;
+
 namespace Agentable.Core;
 
 public sealed record ExportMember(string Owner, int? No, string Name, string Kind, string? Comment = null,
     string? ProtoType = null, string? JsonName = null, string? JsonType = null, string? Default = null,
-    bool OmitsAbsent = false);
+    bool OmitsAbsent = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? LocalizedKey = null);
 public sealed record ExportDelta(ExportMember? Before, ExportMember? After);
 
 public sealed record ExportImpact(string? Target, string Table, ExportDelta[] Changes)
@@ -10,6 +14,7 @@ public sealed record ExportImpact(string? Target, string Table, ExportDelta[] Ch
     public static IEnumerable<ExportImpact> Compare(IEnumerable<TableSchema> before, IEnumerable<TableSchema> after,
         IEnumerable<string> targets)
     {
+        var source = after.FirstOrDefault(t => t.IsSource)?.Name;
         foreach (var name in targets.Cast<string?>().DefaultIfEmpty())
         {
             var old = Project(before, name);
@@ -17,8 +22,8 @@ public sealed record ExportImpact(string? Target, string Table, ExportDelta[] Ch
             ExportContract.CheckSymbols(current.Values);
             foreach (var table in old.Keys.Union(current.Keys))
             {
-                var a = Describe(old.GetValueOrDefault(table));
-                var b = Describe(current.GetValueOrDefault(table));
+                var a = Describe(old.GetValueOrDefault(table), source);
+                var b = Describe(current.GetValueOrDefault(table), source);
                 var changes = a.Keys.Union(b.Keys).Select(key => new ExportDelta(a.GetValueOrDefault(key),
                     b.GetValueOrDefault(key))).Where(d => d.Before != d.After).ToArray();
                 if (changes.Length > 0) yield return new(name, table, changes);
@@ -32,7 +37,7 @@ public sealed record ExportImpact(string? Target, string Table, ExportDelta[] Ch
         }
     }
 
-    private static Dictionary<(string Owner, int? No), ExportMember> Describe(ExportSchema? schema)
+    private static Dictionary<(string Owner, int? No), ExportMember> Describe(ExportSchema? schema, string? source)
     {
         Dictionary<(string, int?), ExportMember> result = [];
         if (schema == null) return result;
@@ -71,7 +76,8 @@ public sealed record ExportImpact(string? Target, string Table, ExportDelta[] Ch
                 var repeated = f.Type is ArrayFieldType;
                 result.Add((owner, f.No), new(owner, f.No, f.Name, "field", f.Comment,
                     (repeated ? "repeated " : "") + ExportContract.ProtoType(f), f.JsonName,
-                    repeated ? json + "[]" : json, f.Default, f.Presence == FieldPresence.Optional));
+                    repeated ? json + "[]" : json, f.Default, f.Presence == FieldPresence.Optional,
+                    source != null && f.Ref?.Table == source ? f.Ref.ToString() : null));
             }
             foreach (var r in reserved) result.Add((owner, r.No), new(owner, r.No, r.Name, "reserved"));
         }
