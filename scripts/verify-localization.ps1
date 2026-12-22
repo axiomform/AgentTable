@@ -29,7 +29,7 @@ localization:
 targets:
   client: {protoOut: ../pilot/client/protocol, jsonOut: ../pilot/client/data, localization: all}
   server: {protoOut: ../pilot/server/protocol, jsonOut: ../pilot/server/data, localization: source}
-'@ | Set-Content -LiteralPath (Join-Path $workspace 'agentable.yaml')
+'@ | Set-Content -LiteralPath (Join-Path $workspace 'agenttable.yaml')
 @'
 <table name="Language" index="key" kind="localizationSource" locale="en" display="source">
   <field no="1" name="key" type="string"/>

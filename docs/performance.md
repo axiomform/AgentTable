@@ -2,10 +2,10 @@
 
 ## Running the benchmark
 
-Run the optional [benchmark harness](../tests/Agentable.Benchmarks/Program.cs) from the repository root with the .NET 10 SDK. Run [functional checks](verification.md#release-checks) separately.
+Run the optional [benchmark harness](../tests/AgentTable.Benchmarks/Program.cs) from the repository root with the .NET 10 SDK. Run [functional checks](verification.md#release-checks) separately.
 
 ```powershell
-dotnet run --project tests/Agentable.Benchmarks -c Release -- all 3
+dotnet run --project tests/AgentTable.Benchmarks -c Release -- all 3
 ```
 
 The first argument selects `small`, `medium`, `large`, `many`, `localization` or `all`. The second is a positive repetition count. The defaults are `all` and 3. Use `small 1` for a quick check of the harness.
@@ -27,7 +27,7 @@ Input creation, result checks and restoration occur outside the timings. The har
 
 ## Localization on 2026-12-20
 
-Run `dotnet run --project tests/Agentable.Benchmarks -c Release -- localization 3`. The [fixture](../tests/Agentable.Benchmarks/LocalizationBenchmark.cs) uses 1,000 quests with three references per row, 1,000 source entries and three translation workbooks. Each child process calls the CLI entry point with an attached .NET metrics listener. The additional CSV column `sourceOpens` counts source XLSX loads through the workbook reader. It excludes dependency hash checks and in-memory verification. The scalar scenarios leave that column empty.
+Run `dotnet run --project tests/AgentTable.Benchmarks -c Release -- localization 3`. The [fixture](../tests/AgentTable.Benchmarks/LocalizationBenchmark.cs) uses 1,000 quests with three references per row, 1,000 source entries and three translation workbooks. Each child process calls the CLI entry point with an attached .NET metrics listener. The additional CSV column `sourceOpens` counts source XLSX loads through the workbook reader. It excludes dependency hash checks and in-memory verification. The scalar scenarios leave that column empty.
 
 The table gives median elapsed time and highest sampled peak working set across three Windows runs of CLI commit `c1ae0f5` with .NET SDK 10.0.401. The harness checks open counts on every run and restores the original translation bytes between runs.
 

@@ -1,4 +1,4 @@
-name: Verify Agentable
+name: Verify AgentTable
 
 on:
   push:

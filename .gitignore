@@ -5,6 +5,6 @@
 *.user
 *.suo
 ~$*
-**/.agentable/
+**/.agenttable/
 **/TestResults/
 artifacts/

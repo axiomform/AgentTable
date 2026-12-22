@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/AgentTable.Cli/AgentTable.Cli.csproj" />
+    <ProjectReference Include="../../src/AgentTable.Application/AgentTable.Application.csproj" />
+    <PackageReference Include="ClosedXML" />
+  </ItemGroup>
+</Project>

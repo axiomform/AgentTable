@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../AgentTable.Core/AgentTable.Core.csproj" />
+    <PackageReference Include="ClosedXML" />
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+</Project>

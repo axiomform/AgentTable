@@ -18,19 +18,20 @@ function Assert-ExampleExport([object[]]$Outputs, [int]$RowCount) {
 }
 
 $root = Split-Path -Parent $PSScriptRoot
-$run = [IO.Directory]::CreateTempSubdirectory('agentable-verify-')
+$run = [IO.Directory]::CreateTempSubdirectory('agenttable-verify-')
 Push-Location -LiteralPath $root
 try {
-    dotnet build Agentable.slnx -c Release --nologo
-    dotnet test Agentable.slnx -c Release --no-build --nologo
+    dotnet build AgentTable.slnx -c Release --nologo
+    dotnet test AgentTable.slnx -c Release --no-build --nologo
 
     $feed = Join-Path $run.FullName 'packages'
     $tools = Join-Path $run.FullName 'tools'
-    dotnet pack src/Agentable.Cli -c Release --no-build --output $feed
-    dotnet tool install agentable --source $feed --tool-path $tools --no-http-cache
-    $cli = Join-Path $tools $(if ($IsWindows) { 'agentable.exe' } else { 'agentable' })
-    $built = Get-FileHash -LiteralPath 'src/Agentable.Cli/bin/Release/net10.0/agentable.dll'
-    $installed = Get-ChildItem -LiteralPath $tools -File -Recurse -Force -Filter 'agentable.dll' | Get-FileHash
+    $publish = Join-Path $run.FullName 'publish'
+    dotnet pack src/AgentTable.Cli -c Release --no-build --output $feed "-p:PublishDir=$publish"
+    dotnet tool install agenttable --source $feed --tool-path $tools --no-http-cache
+    $cli = Join-Path $tools $(if ($IsWindows) { 'agenttable.exe' } else { 'agenttable' })
+    $built = Get-FileHash -LiteralPath 'src/AgentTable.Cli/bin/Release/net10.0/agenttable.dll'
+    $installed = Get-ChildItem -LiteralPath $tools -File -Recurse -Force -Filter 'agenttable.dll' | Get-FileHash
     if ($installed.Hash -ne $built.Hash) { throw 'The installed CLI does not match the build.' }
 
     Copy-Item -LiteralPath 'examples/GameConfig' -Destination (Join-Path $run.FullName 'Game Config') -Recurse

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>agenttable</AssemblyName>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>agenttable</ToolCommandName>
+    <Version>6.0.0</Version>
+    <Description>XML and XLSX table editor and generator for proto3 and ProtoJSON.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AgentTable.Application/AgentTable.Application.csproj" />
+    <ProjectReference Include="../AgentTable.Generator/AgentTable.Generator.csproj" />
+    <PackageReference Include="System.CommandLine" />
+  </ItemGroup>
+</Project>

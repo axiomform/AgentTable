@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AgentTable.Core/AgentTable.Core.csproj" />
+    <Project Path="src/AgentTable.IO/AgentTable.IO.csproj" />
+    <Project Path="src/AgentTable.Application/AgentTable.Application.csproj" />
+    <Project Path="src/AgentTable.Generator/AgentTable.Generator.csproj" />
+    <Project Path="src/AgentTable.Cli/AgentTable.Cli.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AgentTable.Benchmarks/AgentTable.Benchmarks.csproj" />
+    <Project Path="tests/AgentTable.Tests/AgentTable.Tests.csproj" />
+  </Folder>
+</Solution>
